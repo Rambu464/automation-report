@@ -7,17 +7,86 @@ Tier 3: Mandatory default `"0"` (never blank/null) when neither Tier 1 nor Tier 
 
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 
 EMPTY_SPEAKER_MARKERS = frozenset(
-    {"", "-", "--", "none", "null", "n/a", "na", "tidak ada", "tidak ditemukan", "kosong"}
+    {"", "0", "-", "--", "none", "null", "n/a", "na", "tidak ada", "tidak ditemukan", "kosong"}
 )
+
+_PRESERVE_UPPER_TOKENS = frozenset(
+    {"CEO", "CFO", "COO", "CTO", "CIO", "CMO", "VP", "EVP", "SVP", "SE", "SH", "MM", "MBA", "MH", "MT", "ST", "M.SI", "S.E.", "S.H.", "M.M.", "RI", "OJK", "BI", "BNI", "BRI", "BCA", "BTN", "BUMN", "DPR", "KPK"}
+)
+
+
+def _format_name_token(token: str) -> str:
+    clean = token.strip()
+    if not clean:
+        return ""
+    upper = clean.upper()
+    if upper in _PRESERVE_UPPER_TOKENS or (len(clean) <= 3 and clean.isupper() and clean.isalpha()):
+        return upper
+    if "." in clean:
+        # Handle titles/initials like Dr., Ir., H., Hj., Prof., M.Si.
+        parts = clean.split(".")
+        return ".".join(p[:1].upper() + p[1:].lower() if p else "" for p in parts)
+    return clean[:1].upper() + clean[1:].lower()
+
+
+def normalize_speaker_name(val: object) -> str:
+    """Normalize a spokesperson name: trim, collapse whitespace, smart title-case."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    text = re.sub(r"\s+", " ", str(val)).strip(" ,;/|")
+    if not text or text.lower() in EMPTY_SPEAKER_MARKERS:
+        return ""
+    # Normalize each whitespace token while preserving common acronyms & honorifics
+    tokens = [_format_name_token(tok) for tok in text.split(" ") if tok.strip()]
+    return " ".join(tokens)
+
+
+def speaker_name_key(val: object) -> str:
+    """Canonical case-insensitive lookup key for anti-duplicate Spokesperson grouping."""
+    norm = normalize_speaker_name(val)
+    if not norm:
+        return ""
+    # Remove punctuation differences (e.g. periods/commas) for strict identity matching
+    return re.sub(r"[^\w\s]", "", norm).strip().lower()
+
+
+def dedupe_speaker_names(val: object) -> str:
+    """Deduplicate repeated names within a single cell (e.g. 'Budi Santoso, BUDI SANTOSO')."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    raw = str(val).strip()
+    if not raw or raw.lower() in EMPTY_SPEAKER_MARKERS:
+        return ""
+    # Only split on ';' or '/' or '|' or ', ' when clearly separating multiple names (not academic titles like ', S.E.')
+    parts = re.split(r"\s*[;/|]\s*", raw)
+    if len(parts) == 1 and "," in raw:
+        comma_parts = [p.strip() for p in raw.split(",") if p.strip()]
+        # If every comma-part looks like a full name (>= 2 words) or duplicates an earlier name, split & dedupe
+        keys = [speaker_name_key(p) for p in comma_parts]
+        if len(keys) > len(set(k for k in keys if k)) or all(len(p.split()) >= 2 for p in comma_parts):
+            parts = comma_parts
+
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for part in parts:
+        norm = normalize_speaker_name(part)
+        key = speaker_name_key(norm)
+        if not norm or not key or key in seen:
+            continue
+        seen.add(key)
+        deduped.append(norm)
+    return ", ".join(deduped)
 
 
 def _clean_speaker_value(val: object) -> str:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
-    text = str(val).strip()
+    text = re.sub(r"\s+", " ", str(val)).strip()
     if text.lower() in EMPTY_SPEAKER_MARKERS:
         return ""
     return text
@@ -52,7 +121,7 @@ def apply_three_tier_spokesperson_fallback(
     final_jabatans: list[str] = []
 
     for idx in range(len(df)):
-        t1_name = _clean_speaker_value(spokespersons[idx])
+        t1_name = dedupe_speaker_names(spokespersons[idx])
         t1_pos = _clean_speaker_value(jabatans[idx])
 
         # Tier 1: Statements (authoritative, 0 AI tokens)
@@ -62,7 +131,7 @@ def apply_three_tier_spokesperson_fallback(
             continue
 
         # Tier 2: AI extraction from Content
-        t2_name = _clean_speaker_value(ai_spokespersons[idx]) or t1_name
+        t2_name = dedupe_speaker_names(ai_spokespersons[idx]) or t1_name
         t2_pos = _clean_speaker_value(ai_jabatans[idx]) or t1_pos
 
         if t2_name:

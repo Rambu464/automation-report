@@ -138,7 +138,7 @@ export default function AIEnginePanel({
                 3-Pass Cloud AI Engine
               </h2>
               <p className="text-xs text-zinc-500">
-                Pass 1 (Sentimen POV Klien, Ad-Hoc, Spokesperson) → Pass 2 (Standardisasi Newstrend) → Pass 3 (Narasi Executive Summary).
+                Pass 1 (Sentimen POV Klien, Custom Columns, Spokesperson) → Pass 2 (Standardisasi Newstrend) → Pass 3 (Narasi Executive Summary).
               </p>
             </div>
           </div>
@@ -217,10 +217,10 @@ export default function AIEnginePanel({
             </div>
 
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-              <div className="text-xs font-semibold text-zinc-500">Kolom Ad-Hoc Aktif</div>
+              <div className="text-xs font-semibold text-zinc-500">Custom Columns Aktif</div>
               <div className="mt-2 flex flex-wrap gap-2">
-                {(qcData?.adhoc_columns || []).length > 0 ? (
-                  qcData?.adhoc_columns.map((c) => (
+                {(qcData?.custom_columns || qcData?.adhoc_columns || []).length > 0 ? (
+                  (qcData?.custom_columns || qcData?.adhoc_columns || []).map((c) => (
                     <span
                       key={c}
                       className="rounded-lg bg-purple-100 px-2.5 py-1 text-xs font-semibold text-purple-800"
@@ -229,7 +229,7 @@ export default function AIEnginePanel({
                     </span>
                   ))
                 ) : (
-                  <span className="text-xs text-zinc-400">Tidak ada kolom ad-hoc.</span>
+                  <span className="text-xs text-zinc-400">Tidak ada custom columns.</span>
                 )}
               </div>
             </div>

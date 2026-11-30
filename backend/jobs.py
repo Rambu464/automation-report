@@ -355,6 +355,11 @@ class JobManager:
                 elif bool(r.get("Is_Cluster_Rep", True)):
                     ai_cluster_reps += 1
 
+            effective_tier_col = (
+                custom_tier_col
+                if rows and custom_tier_col in rows[0]
+                else "Media Tier"
+            )
             preview_rows = [
                 {
                     "ID": r.get("ID", ""),
@@ -365,7 +370,7 @@ class JobManager:
                     "Page/URL": r.get("Page/URL", ""),
                     "Status_Takeout": r.get("Status_Takeout", "Keep"),
                     "Alasan_Spam": r.get("Alasan_Spam", ""),
-                    "Tier": r.get(custom_tier_col) or r.get("Media Tier", ""),
+                    "Tier": r.get(effective_tier_col) or r.get("Media Tier", ""),
                     "Flag_Cutoff_00": r.get("Flag_Cutoff_00", ""),
                     "Flag_Near_Dup": r.get("Flag_Near_Dup", ""),
                     "Cluster_ID": r.get("Cluster_ID", ""),
@@ -379,7 +384,7 @@ class JobManager:
                 "total_clean": payload["meta"]["total_clean"],
                 "total_takeout": payload["meta"]["total_takeout"],
                 "ai_cluster_reps": ai_cluster_reps,
-                "custom_tier_col": custom_tier_col,
+                "custom_tier_col": effective_tier_col,
                 "takeout_reasons": takeout_reasons,
                 "by_custom_tier": payload["media_breakdown"]["by_custom_tier"],
                 "by_type": payload["media_breakdown"]["by_type"],
@@ -723,7 +728,8 @@ class JobManager:
             "client_id": job.client_id,
             "status": job.status,
             "columns": columns,
-            "adhoc_columns": [c.name for c in config.adhoc_columns],
+            "custom_columns": [c.name for c in config.custom_columns],
+            "adhoc_columns": [c.name for c in config.custom_columns],
             "tab_counts": tab_counts,
             "url_match_summary": job.url_match_summary,
             "report_payload": payload,
@@ -968,7 +974,11 @@ class JobManager:
 
         if config.media_and_spokesperson.custom_tier.enabled:
             custom_col = config.media_and_spokesperson.custom_tier.excel_column_name
-            new_row[custom_col] = resolved_tier
+            has_custom_col = bool(rows and custom_col in rows[0]) or (
+                ClientMediaTierRepo(self.db).count_for_client(job.client_id) > 0
+            )
+            if has_custom_col:
+                new_row[custom_col] = resolved_tier
 
         for ac in config.adhoc_columns:
             new_row[ac.name] = str(adhoc_input.get(ac.name, "") or "").strip()

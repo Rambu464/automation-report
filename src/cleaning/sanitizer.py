@@ -7,9 +7,12 @@ import re
 import pandas as pd
 
 DEFAULT_NOISE_PATTERNS: list[str] = [
-    r"(?i)baca juga\s*:.*",
+    r"(?i)baca juga(?:\s*:|\s+informasi\b|\s+berita\b|\s+artikel\b|\s+ikuti\b|\s{2,}).*",
     r"(?i)cek berita lainnya.*",
     r"(?i)simak juga\s*:.*",
+    r"(?i)klik untuk baca\s*:\s*https?://\S+",
+    r"(?i)(?:google\s+)?advertisement(?:\s+below|\s+news\s+group.*|$)",
+    r'\{"@context"\s*:\s*"https?://schema\.org".*?\}',
 ]
 
 
@@ -27,7 +30,11 @@ def sanitize_content_noise(
 ) -> pd.DataFrame:
     """Strip crawling boilerplate (`Baca Juga:`, etc.) from `Content` into `Content_Clean` & `Content_Snippet`."""
     df = news_df.copy()
-    patterns = noise_patterns if noise_patterns else DEFAULT_NOISE_PATTERNS
+    patterns = list(DEFAULT_NOISE_PATTERNS)
+    if noise_patterns:
+        for p in noise_patterns:
+            if p and p not in patterns:
+                patterns.append(p)
     compiled = [re.compile(p) for p in patterns if p]
 
     clean_contents: list[str] = []

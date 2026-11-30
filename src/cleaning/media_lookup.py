@@ -291,14 +291,23 @@ def enrich_media_attributes(
             custom_tier = ""
         custom_tier_list.append(custom_tier)
 
-        # Media Type Detail (Organik / Newswire / Media Bazar) — backend global Newswire check + raw data
-        detail = (
-            rec.media_type_detail
-            if rec and rec.media_type_detail
-            else (existing_details[idx] or "Organik")
-        ).strip()
-        if domain in DEFAULT_NEWSWIRE_DOMAINS:
+        # Media Type Detail (Organik / Newswire / Media Bazar / Aggregator)
+        # Preserve explicit Newswire / Media Bazar / Aggregator tags so generic master defaults
+        # ("Organik" / "Pers Online") do not overwrite raw Newstensity Aggregator labels.
+        raw_detail = existing_details[idx].strip()
+        rec_detail = rec.media_type_detail.strip() if rec and rec.media_type_detail else ""
+        if (
+            domain in DEFAULT_NEWSWIRE_DOMAINS
+            or rec_detail.lower() == "newswire"
+            or raw_detail.lower() == "newswire"
+        ):
             detail = "Newswire"
+        elif rec_detail.lower() == "media bazar" or raw_detail.lower() == "media bazar":
+            detail = "Media Bazar"
+        elif raw_detail.lower() == "aggregator":
+            detail = "Aggregator"
+        else:
+            detail = rec_detail or raw_detail or "Organik"
         media_detail_list.append(detail)
 
         # Hypestat daily visitor
@@ -324,8 +333,14 @@ def enrich_media_attributes(
     df["Media Tier"] = tier_bino_list
     df["Media Type Detail"] = media_detail_list
     df["Oplah/Daily Visitor"] = visitors
-    if custom_tier_cfg.enabled:
+
+    has_client_custom_tiers = bool(client_tier_map) or any(
+        custom_key in rec.client_custom_tiers for rec in media_map.values()
+    )
+    if custom_tier_cfg.enabled and has_client_custom_tiers:
         df[custom_col_name] = custom_tier_list
+    elif custom_col_name in df.columns and custom_col_name != "Media Tier":
+        df = df.drop(columns=[custom_col_name])
 
     df["Status_Takeout"] = statuses
     df["Alasan_Spam"] = reasons

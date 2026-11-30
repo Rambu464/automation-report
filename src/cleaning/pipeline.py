@@ -117,6 +117,10 @@ class PreCleaningPipeline:
         # 8. 3-Layer Deduplication & Cross-Media Cluster_ID grouping
         df = apply_three_layer_deduplication(df)
 
+        # Clear actionable 00:00 QC flag on rows already taken out (e.g. Newswire / Duplicate)
+        if "Flag_Cutoff_00" in df.columns:
+            df.loc[df["Status_Takeout"] != "Keep", "Flag_Cutoff_00"] = ""
+
         # 9. Sync Statements sheet to only keep statements of non-Takeout news
         keep_ids = set(df.loc[df["Status_Takeout"] == "Keep", "ID"].astype(str))
         if not statements_df.empty and "Report id" in statements_df.columns:

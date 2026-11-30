@@ -68,7 +68,7 @@ def test_fastapi_full_workflow_upload_sse_qc_config_media_and_export(tmp_path: P
     clients_dir = tmp_path / "clients"
     (clients_dir / "bri").mkdir(parents=True)
     (clients_dir / "bri" / "config.yaml").write_text(
-        Path("clients/bri/config.yaml").read_text(encoding="utf-8"),
+        Path("tests/fixtures/clients/bri/config.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
 
@@ -235,14 +235,28 @@ def test_fastapi_full_workflow_upload_sse_qc_config_media_and_export(tmp_path: P
         )
         assert r_patch_cleanup.status_code == 200
 
-        # 7. GET & PUT Client Config (add an Ad-Hoc column dynamically) + Upload PPTX Template
+        # 7. GET & PUT Client Config (add a Custom Column & Pivot Config dynamically) + Upload PPTX Template
         cfg_data = client.get("/api/clients/bri/config").json()
-        cfg_data["adhoc_columns"].append(
+        cfg_data["custom_columns"].append(
             {"name": "Sub_Program", "description": "Nama program khusus BRI"}
+        )
+        cfg_data["pivot_config"].append(
+            {
+                "id": "custom_sub_program",
+                "title": "Distribusi Sub Program",
+                "row_field": "Sub_Program",
+                "metric": "count",
+                "top_n": 10,
+                "include_percentage": True,
+                "chart_type": "donut",
+                "chart_target": "both",
+                "enabled": True,
+            }
         )
         r_put = client.put("/api/clients/bri/config", json=cfg_data)
         assert r_put.status_code == 200
-        assert any(c["name"] == "Sub_Program" for c in r_put.json()["config"]["adhoc_columns"])
+        assert any(c["name"] == "Sub_Program" for c in r_put.json()["config"]["custom_columns"])
+        assert any(p["id"] == "custom_sub_program" and p["chart_type"] == "donut" for p in r_put.json()["config"]["pivot_config"])
 
         from pptx import Presentation
 
@@ -305,7 +319,7 @@ async def test_qc_patch_syncs_human_qc_and_cluster_rep_to_ai_batch_cache(
     from tests.test_sprint2_ai_engine import MockLLMClient
 
     clients_dir = tmp_path / "clients"
-    shutil.copytree(Path("clients"), clients_dir)
+    shutil.copytree(Path("tests/fixtures/clients"), clients_dir)
 
     settings = AppSettings(
         data_dir=tmp_path / "data",
@@ -442,7 +456,7 @@ def test_sprint5_3stage_pipeline_stage_raw_preclean_and_run_ai(tmp_path: Path) -
     from tests.test_sprint2_ai_engine import MockLLMClient
 
     clients_dir = tmp_path / "clients"
-    shutil.copytree(Path("clients"), clients_dir)
+    shutil.copytree(Path("tests/fixtures/clients"), clients_dir)
 
     settings = AppSettings(
         data_dir=tmp_path / "data",
@@ -455,17 +469,18 @@ def test_sprint5_3stage_pipeline_stage_raw_preclean_and_run_ai(tmp_path: Path) -
     app = create_app(settings=settings, job_manager=jm)
 
     with TestClient(app) as client:
-        # 0. Create Project
+        # 0. Create Project (using explicit 'adhoc' report_type!)
         r_prj = client.post(
             "/api/projects",
             json={
                 "name": "Sprint 5 Step-by-Step BRI",
                 "client_id": "bri",
-                "report_type": "daily",
+                "report_type": "adhoc",
                 "cutoff_datetime": "2026-11-19 15:00",
             },
         )
         assert r_prj.status_code == 201
+        assert r_prj.json()["project"]["report_type"] == "adhoc"
         project_id = r_prj.json()["project"]["project_id"]
 
         # 1. Stage Raw Data (no SSE, 0 AI tokens)

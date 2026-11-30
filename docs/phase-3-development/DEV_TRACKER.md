@@ -14,6 +14,7 @@
 | **Sprint 3** | Auto-Pivot Engine, Kurasi Kompetitor, `report_payload.json`, & Triple Deliverables (`.xlsx`, `.pptx/.pdf`, *Wording*) | `src/pivot/`, `src/generators/`, `tests/` | ✅ Selesai | 7 / 7 |
 | **Sprint 4** | FastAPI REST + SSE Backend & Next.js Local Web UI (Interactive QC 4-Tab, Ad-Hoc Form, Column Picker) | `backend/`, `frontend/`, `tests/` | ✅ Selesai | 7 / 7 |
 | **Sprint 5** | Step-by-Step Interactive Pipeline Studio (Staging Input, Pre-Clean Before/After Preview, Dedicated AI Runner, 2-Pill Header) | `backend/`, `frontend/`, `tests/` | ✅ Selesai | 6 / 6 |
+| **Sprint 6** | Pelurusan Istilah Ad-Hoc vs Custom Columns, Unified Sheet `News` (Keep+Takeout), Deduplikasi Ketat `Statements`/`Spokesperson`, & Per-Client `pivot_config` + Chart Dinamis | `src/`, `backend/`, `frontend/`, `tests/`, `docs/` | ✅ Selesai | 6 / 6 |
 
 ---
 
@@ -117,7 +118,32 @@
 
 ---
 
+## Sprint 6: Review Alur & UI — Custom Columns, Unified `News`, Strict Dedup, & Per-Client `pivot_config` ✅
+
+**Tujuan:** Menerapkan 4 feedback review analis secara menyeluruh lintas Core Engine, Backend FastAPI, Frontend Next.js, Unit Tests, dan Dokumentasi: (1) pelurusan istilah `Ad-hoc` sebagai `report_type` & rename fitur menjadi `Custom Columns`, (2) penggabungan baris `Keep` + `Takeout` ke 1 sheet `News` di Excel sambil menjaga Pivot/Chart strictly `Keep`, (3) deduplikasi ketat `Statements` (`Report id`) & `Spokesperson` (`Name`), serta (4) konfigurasi Pivot & Bentuk Chart dinamis per klien (`pivot_config`).
+**Referensi:** `SRS.md` (FR-01.2, FR-03.3, FR-03.4, FR-04.1, FR-05.1, FR-06.3), `SAD.md` (Bab 3B, 4, 6, 7).
+
+| ID | Status | Task | File / Target | Kriteria Selesai (*Definition of Done*) |
+| :--- | :---: | :--- | :--- | :--- |
+| **S6-01** | [x] | Pelurusan istilah `Ad-hoc` (`report_type`: `daily`, `weekly`, `monthly`, `adhoc`, `crisis`) & rename `adhoc_columns` $\rightarrow$ `custom_columns` (*Custom Columns*) + backward-compat | `src/config_loader.py`, `backend/main.py`, `backend/jobs.py`, `frontend/src/lib/api.ts`, `NewProjectModal.tsx`, `SettingsPanel.tsx`, `ClientsGrid.tsx`, `AIEnginePanel.tsx` | `adhoc` eksplisit di dropdown & API; YAML lama `adhoc_columns` otomatis termigrasi ke `custom_columns` |
+| **S6-02** | [x] | Gabungkan `Keep` + `Takeout` ke 1 sheet `News` di Excel (highlight abu-abu + AutoFilter, hapus sheet `Takeout_Spam`) & kunci semua rumus `Pivot` (`COUNTIFS`/`SUMIFS`) strictly `Keep` | `src/generators/excel_generator.py`, `frontend/src/components/WorkflowCanvas.tsx`, `ExportPanel.tsx` | Workbook hanya memiliki sheet `News`, `Statements`, `Pivot`; seluruh rumus & angka Pivot 100% hanya menghitung `Status_Takeout == "Keep"` |
+| **S6-03** | [x] | Deduplikasi ketat `Statements` (`Report id`) & `Spokesperson` (`Name` ternormalisasi *case-insensitive*) | `src/cleaning/ingestion.py`, `src/ai_engine/spokesperson.py`, `src/pivot/engine.py` | 0 duplikat `Report id` di `Statements`; 0 duplikat `Name` intra-sel maupun pada Pivot `spokesperson_rilis` |
+| **S6-04** | [x] | Implementasi konfigurasi Pivot & Bentuk Chart per klien (`pivot_config`) 100% deterministik di Python (Payload, Excel native charts, & PPTX matplotlib charts) | `src/config_loader.py`, `src/pivot/engine.py`, `src/pivot/payload.py`, `src/generators/excel_generator.py`, `src/generators/pptx_generator.py` | Mendukung `none`, `bar`, `horizontal_bar`, `stacked_bar`, `pie`, `donut`, `line` & target `excel`/`pptx`/`both`; sinkron di `report_payload.json` |
+| **S6-05** | [x] | UI Editor **Konfigurasi Pivot & Bentuk Chart (`pivot_config`)** di `SettingsPanel.tsx` (terintegrasi tombol sticky `Simpan Semua Konfigurasi`) | `frontend/src/components/SettingsPanel.tsx`, `frontend/src/lib/api.ts` | Analis dapat toggle preset, tambah/hapus item Pivot, pilih `row_field` (termasuk *Custom Columns*), `col_field`, `metric`, `chart_type`, `chart_target`, & `top_n` |
+| **S6-06** | [x] | Unit Test Sprint 6, Verifikasi `pytest` + `tsc` + `next build`, & Sinkronisasi Dokumentasi (`SRS.md`, `SAD.md`, `DEV_TRACKER.md`) | `tests/test_sprint3_deliverables.py`, `tests/test_sprint4_backend.py`, `docs/` | **23/23 passed (`pytest`)**, **`tsc --noEmit` 0 error**, **`next build` 0 error**, & seluruh dokumen sinkron |
+
+---
+
 ## Changelog / Log Implementasi
+
+### 2026-11-30 — Sprint 6 Selesai (Review Alur & UI: Custom Columns, Unified `News`, Strict Dedup, & `pivot_config`)
+- **Ringkasan:** Menerapkan 4 feedback review analis lintas Core Engine, Backend FastAPI, Frontend Next.js, Unit Tests, dan Dokumentasi.
+- **Perubahan Utama:**
+  - **Pelurusan Istilah `Ad-hoc` vs. `Custom Columns`:** Menambahkan `adhoc` secara eksplisit di `report_type` (`daily`, `weekly`, `monthly`, `adhoc`, `crisis`) pada `backend/main.py` dan `NewProjectModal.tsx`; mengubah `adhoc_columns` menjadi `custom_columns` (*Custom Columns — Kolom Tambahan Klien*) di `src/config_loader.py` (dengan validator backward-compatibility untuk YAML lama) serta memperbarui seluruh label UI (`SettingsPanel.tsx`, `ClientsGrid.tsx`, `AIEnginePanel.tsx`).
+  - **Unified Sheet `News` (Keep + Takeout) di Excel:** Menghapus sheet terpisah `Takeout_Spam` di `src/generators/excel_generator.py`; menggabungkan baris `Keep` (atas) dan `Takeout` (bawah, highlight abu-abu `#F2F2F2`) di satu sheet `News` lengkap dengan `Status_Takeout`, `Alasan_Spam`, dan **AutoFilter** header. Seluruh rumus `Pivot` (`COUNTIFS`/`SUMIFS`), metrik summary, dan grafik PPTX secara ketat hanya menghitung `Status_Takeout == "Keep"`.
+  - **Deduplikasi Ketat `Statements` & `Spokesperson`:** Menambahkan `deduplicate_statements_df()` di `src/cleaning/ingestion.py` (0 duplikat `Report id`), serta `normalize_speaker_name()`, `speaker_name_key()`, dan `dedupe_speaker_names()` di `src/ai_engine/spokesperson.py` + grouping berbasis `speaker_name_key` di `src/pivot/engine.py` (0 duplikat `Name`).
+  - **Per-Client `pivot_config` & Chart Dinamis:** Menambahkan skema `PivotItemConfig` + `default_pivot_config()` di `src/config_loader.py`, kalkulasi deterministik `compute_configured_pivots()` di `src/pivot/engine.py` (`configured_pivots` di `report_payload.json`), rendering tabel rumus + native Excel charts di `src/generators/excel_generator.py`, rendering grafik matplotlib (`bar`, `horizontal_bar`, `stacked_bar`, `pie`, `donut`, `line`) di `src/generators/pptx_generator.py`, serta editor UI lengkap di `SettingsPanel.tsx`.
+  - **Verifikasi:** **23/23 passed (`pytest`)**, **`tsc --noEmit` 0 error**, dan **`npm run build --prefix frontend` 0 error**.
 
 ### 2026-11-27 — Hapus Profil Klien, Unified Save Config, & Validasi Modal Klien
 - **Ringkasan:** Menyempurnakan manajemen profil klien di Web UI & Backend agar klien dapat dihapus (termasuk klien terakhir), menyatukan tombol simpan `config.yaml` menjadi 1 tombol sticky, dan merapikan validasi modal Buat Profil Klien Baru.

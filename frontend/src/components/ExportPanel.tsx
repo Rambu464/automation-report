@@ -75,7 +75,7 @@ export default function ExportPanel({ qcData }: ExportPanelProps) {
               Client Export Column Picker
             </h2>
             <p className="text-xs text-slate-500">
-              Pilih kolom yang disertakan pada sheet <code>News_Clean</code> file Excel klien.
+              Pilih kolom yang disertakan pada sheet <code>News</code> file Excel klien (baris Takeout tetap disertakan &amp; diberi highlight abu-abu).
             </p>
           </div>
           <div className="flex gap-2">

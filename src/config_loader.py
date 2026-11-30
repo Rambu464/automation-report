@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.settings import get_settings
 
@@ -55,9 +55,117 @@ class MediaAndSpokespersonConfig(BaseModel):
     spokesperson_missing_value: str = "0"
 
 
-class AdhocColumnConfig(BaseModel):
+class CustomColumnConfig(BaseModel):
+    """Client-defined additional classification column (formerly `adhoc_columns`)."""
+
     name: str = Field(..., min_length=1)
     description: str = Field(..., min_length=1)
+
+
+# Backward-compatible alias
+AdhocColumnConfig = CustomColumnConfig
+
+
+PivotMetric = Literal["count", "sum_views", "sum_pr_value"]
+PivotChartType = Literal[
+    "none",
+    "bar",
+    "horizontal_bar",
+    "stacked_bar",
+    "pie",
+    "donut",
+    "line",
+]
+PivotChartTarget = Literal["excel", "pptx", "both"]
+
+
+class PivotItemConfig(BaseModel):
+    """Per-client configurable Pivot table & chart specification (100% deterministic Python)."""
+
+    id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    row_field: str = Field(..., min_length=1)
+    col_field: str | None = None
+    metric: PivotMetric = "count"
+    top_n: int | None = Field(default=None, ge=1, le=100)
+    include_percentage: bool = True
+    chart_type: PivotChartType = "bar"
+    chart_target: PivotChartTarget = "both"
+    enabled: bool = True
+
+
+def default_pivot_config() -> list[PivotItemConfig]:
+    """Standard analyst Pivot + Chart presets enabled by default for every client."""
+    return [
+        PivotItemConfig(
+            id="sentiment_summary",
+            title="Ringkasan Sentimen",
+            row_field="Sentiment",
+            metric="count",
+            include_percentage=True,
+            chart_type="donut",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="media_type",
+            title="Distribusi Tipe Media",
+            row_field="Media Type",
+            metric="count",
+            include_percentage=True,
+            chart_type="bar",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="media_tier",
+            title="Distribusi Media Tier",
+            row_field="Media Tier",
+            metric="count",
+            include_percentage=True,
+            chart_type="bar",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="top_newstrends",
+            title="Top Newstrends vs Sentimen",
+            row_field="Newstrends",
+            col_field="Sentiment",
+            metric="count",
+            top_n=10,
+            include_percentage=False,
+            chart_type="stacked_bar",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="timeline_daily",
+            title="Timeline Pemberitaan Harian",
+            row_field="Date",
+            col_field="Sentiment",
+            metric="count",
+            include_percentage=False,
+            chart_type="line",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="top_media",
+            title="Top 10 Media Teraktif",
+            row_field="Media Name",
+            metric="count",
+            top_n=10,
+            include_percentage=False,
+            chart_type="horizontal_bar",
+            chart_target="both",
+        ),
+        PivotItemConfig(
+            id="top_spokesperson",
+            title="Top Spokesperson",
+            row_field="Spokesperson",
+            metric="count",
+            top_n=10,
+            include_percentage=False,
+            chart_type="none",
+            chart_target="excel",
+        ),
+    ]
 
 
 class CompetitorsConfig(BaseModel):
@@ -161,11 +269,30 @@ class ClientConfig(BaseModel):
     media_and_spokesperson: MediaAndSpokespersonConfig = Field(
         default_factory=MediaAndSpokespersonConfig
     )
-    adhoc_columns: list[AdhocColumnConfig] = Field(default_factory=list)
+    custom_columns: list[CustomColumnConfig] = Field(default_factory=list)
+    pivot_config: list[PivotItemConfig] = Field(default_factory=default_pivot_config)
     competitors: CompetitorsConfig = Field(default_factory=CompetitorsConfig)
     output_templates: OutputTemplatesConfig = Field(default_factory=OutputTemplatesConfig)
     sentiment_brief: SentimentBriefConfig = Field(default_factory=SentimentBriefConfig)
     newstrend_brief: NewstrendBriefConfig = Field(default_factory=NewstrendBriefConfig)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_adhoc_columns(cls, data: Any) -> Any:
+        """Accept legacy `adhoc_columns` YAML/JSON key seamlessly into `custom_columns`."""
+        if isinstance(data, dict):
+            if "custom_columns" not in data and "adhoc_columns" in data:
+                data = dict(data)
+                data["custom_columns"] = data.pop("adhoc_columns")
+            elif "adhoc_columns" in data:
+                data = dict(data)
+                data.pop("adhoc_columns", None)
+        return data
+
+    @property
+    def adhoc_columns(self) -> list[CustomColumnConfig]:
+        """Backward-compatible read alias for `custom_columns`."""
+        return self.custom_columns
 
     def config_version_hash(self) -> str:
         """Deterministic short hash of AI-relevant config fields for `ai_batch_cache` keys."""
@@ -175,7 +302,7 @@ class ClientConfig(BaseModel):
                 "takeout_rules",
                 "newstrend_rules",
                 "media_and_spokesperson",
-                "adhoc_columns",
+                "custom_columns",
                 "competitors",
                 "sentiment_brief",
                 "newstrend_brief",

@@ -129,10 +129,13 @@ flowchart TD
 
 ### FR-01: Manual Upstream Ingestion (`.xls with Statements`) & Flexible Client Configuration (`config.yaml`)
 - **FR-01.1 (Standar Input `.xls with Statements`):** Pengaturan topik (`My Topics`), penentuan batas waktu (*cutoff*), dan pengunduhan file Excel dari menu *Reporting* tetap dilakukan manual oleh analis dengan memilih format standar **`Spreadsheet (.xls with Statements)`** agar sistem memperoleh sheet `News` dan sheet `Statements` sekaligus (dibaca menggunakan *engine* **`python-calamine`** agar cepat dan tahan terhadap format `.xls` lama).
-- **FR-01.2 (Konfigurasi Klien & Kolom Ad-Hoc Dinamis):** Sistem membaca `clients/<nama_klien>/config.yaml` yang mendefinisikan:
-  - Aturan eksklusi khusus klien (contoh: aturan BRI yang mengecualikan berita iklan/promosi).
-  - Aturan format kalimat *Newstrend* (kalimat aktif, minimal jumlah kata, dan aturan awalan/*prefix* per sentimen).
-  - Definisi **Kolom Tambahan Ad-Hoc** (seperti `Kluster`, `Paid` vs. `Earned`, `Content_Type`, `Nama_Isu`) yang dapat diaktifkan/ditambahkan sewaktu-waktu sesuai perubahan permintaan klien.
+- **FR-01.2 (Konfigurasi Klien, Jenis Laporan `report_type`, & Custom Columns Dinamis):**
+  - Jenis laporan (*project* `report_type`) mendukung secara eksplisit: **`daily`**, **`weekly`**, **`monthly`**, **`adhoc`**, dan **`crisis`** (istilah *Ad-hoc* merujuk pada jenis laporan, bukan fitur kolom tambahan).
+  - Sistem membaca `clients/<nama_klien>/config.yaml` yang mendefinisikan:
+    - Aturan eksklusi khusus klien (contoh: aturan BRI yang mengecualikan berita iklan/promosi).
+    - Aturan format kalimat *Newstrend* (kalimat aktif, minimal jumlah kata, dan aturan awalan/*prefix* per sentimen).
+    - Definisi **Custom Columns (Kolom Tambahan Klien)** (`custom_columns`, kompatibel mundur dengan `adhoc_columns` lama) seperti `Kluster`, `Paid` vs. `Earned`, `Content_Type`, `Nama_Isu` yang dapat diaktifkan/ditambahkan sewaktu-waktu sesuai permintaan klien.
+    - Definisi **Konfigurasi Pivot & Bentuk Chart (`pivot_config`)** per klien untuk menentukan tabel Pivot dan tipe grafik Excel/PPTX secara deterministik.
 
 ### FR-02: Pre-Cleaning, Validasi Jam `00:00` (*Cutoff*), Atribut Media, & Sinkronisasi *Takeout*
 - **FR-02.1 (Deduplikasi Berbasis `Normalized URL` & *Same-Media Content*, serta Relasi `ID` $\leftrightarrow$ `Statements`):**
@@ -161,21 +164,23 @@ flowchart TD
   - Selain `Newstrends` (kalimat lengkap), sistem juga mengekstrak **`Nama_Isu`** (label isu ringkas) untuk kebutuhan pengelompokan *Pivot*.
 - **FR-03.2 (Konsistensi Sentimen Negatif Lintas Waktu & Berita):**
   - Sistem menyimpan daftar isu negatif yang telah teridentifikasi ke dalam tabel SQLite **`negative_issue_memory`**. Apabila isu/peristiwa yang sama muncul kembali pada berita lain atau hari berikutnya, sistem wajib mempertahankan label sentimen **`negative`** dan nama isu kanonikal yang konsisten.
-- **FR-03.3 (Klasifikasi `Content_Type` & Logika 3-Tingkat *Spokesperson + Jabatan*):**
+- **FR-03.3 (Klasifikasi `Content_Type`, Logika 3-Tingkat *Spokesperson + Jabatan*, & Deduplikasi Ketat `Statements`/`Spokesperson`):**
   - Sistem mengklasifikasikan setiap berita ke dalam atribut **`Content_Type`**: **Rilis (*Press Release*)** vs. **Organik**.
+  - **Deduplikasi Ketat `Statements` & `Spokesperson`:**
+    1. Sheet `Statements` dibersihkan dari duplikasi **`Report id` / `ID`** (menjaga baris terlengkap per artikel).
+    2. Seluruh nama narasumber (`Name` / `Spokesperson`) dinormalisasi (trim spasi, *case-insensitive*, penyeragaman spasi/tanda baca) agar **tidak ada duplikasi `Name`** baik di dalam satu berita maupun pada tabel rekap/Pivot `Top Spokesperson`.
   - Untuk mengisi kolom **`Spokesperson`** dan **`Jabatan` (`Position`)** (yang wajib masuk ke dalam *Pivot* untuk berita **Rilis**), sistem mengeksekusi **Logika 3-Tingkat (*3-Tier Fallback*)** secara otomatis:
     1. **Tingkat 1 (Sheet `Statements`):** Mencari `Name` dan `Position` pada sheet `Statements` berdasarkan kecocokan `Report id == ID`.
     2. **Tingkat 2 (Ekstraksi AI dari `Content`):** Jika pada sheet `Statements` kosong/tidak ditemukan, LLM memindai teks pada kolom `Content` berita tersebut untuk mengekstrak nama narasumber (`Spokesperson`) beserta jabatannya (`Jabatan`).
     3. **Tingkat 3 (Default `0`):** Apabila di sheet `Statements` maupun di dalam kolom `Content` tetap tidak ditemukan narasumber, sistem **wajib mengisi kolom `Spokesperson` dan `Jabatan` dengan nilai `0`** (bukan *blank/null*).
-- **FR-03.4 (Ekstraksi Kolom Tambahan *Ad-Hoc*):**
-  - Sistem mendukung pengisian otomatis kolom-kolom *ad-hoc* yang didefinisikan pada `config.yaml`, seperti **`Kluster`** (pengelompokan tema/divisi klien) serta klasifikasi **`Paid`** vs. **`Earned`** media.
+- **FR-03.4 (Ekstraksi Custom Columns / Kolom Tambahan Klien):**
+  - Sistem mendukung pengisian otomatis **Custom Columns** (`custom_columns`) yang didefinisikan pada `config.yaml`, seperti **`Kluster`** (pengelompokan tema/divisi klien) serta klasifikasi **`Paid`** vs. **`Earned`** media.
 
-### FR-04: Penyusunan Pivot Utama & Kurasi Berita Kompetitor
-- **FR-04.1 (Pivot Utama & Pivot Spokesperson Berita Rilis):**
-  - Python (`pandas`) menyusun tabel-tabel *Pivot* utama yang mencakup:
-    1. **Pivot Tipe Media (`Media Type` & `Media Type Detail`)**
-    2. **Pivot `Newstrends` & `Nama_Isu` vs. Sentimen**
-    3. **Pivot Khusus Berita Rilis (`Content_Type == Rilis`):** Menampilkan rekapitulasi **`Spokesperson`** dan **`Jabatan`** (termasuk baris bernilai `0` jika tanpa narasumber) beserta jumlah pemberitaannya.
+### FR-04: Penyusunan Pivot Dinamis Per Klien (`pivot_config`) & Kurasi Berita Kompetitor
+- **FR-04.1 (Pivot Utama, Pivot Spokesperson Rilis, & Konfigurasi `pivot_config` Per Klien):**
+  - Perhitungan angka Pivot & pembuatan Chart **100% deterministik di Python** (`pandas`, `xlsxwriter`, `python-pptx`/`matplotlib`), bukan dihitung/digambar oleh LLM.
+  - Selain Pivot standar (Tipe Media, `Newstrends`/`Nama_Isu` vs. Sentimen, dan `Spokesperson` Rilis bebas duplikat `Name`), setiap klien dapat mengonfigurasi daftar **`pivot_config`** (`id`, `title`, `row_field` termasuk *Custom Columns*, `col_field` opsional, `metric`: `count`/`sum_views`/`sum_pr_value`, `top_n`, `include_percentage`, `chart_type`: `none`/`bar`/`horizontal_bar`/`stacked_bar`/`pie`/`donut`/`line`, `chart_target`: `excel`/`pptx`/`both`).
+  - Seluruh perhitungan Pivot dan metrik summary **WAJIB hanya menghitung baris dengan `Status_Takeout == 'Keep'`**.
 - **FR-04.2 (Kurasi Otomatis Berita Kompetitor Berbasis POV Kompetitor & Media Tier):**
   - Untuk pemantauan kompetitor harian/mingguan, sistem mengevaluasi sentimen berita kompetitor berdasarkan **sudut pandang (*POV*) kompetitor tersebut** (bukan POV klien utama).
   - Sistem secara otomatis memilih dan merekomendasikan **2–3 berita bersentimen Positif dan 2–3 berita bersentimen Negatif** terbaik untuk masing-masing kompetitor dengan memprioritaskan **`Media Tier`** tertinggi (*Tier 1* diutamakan).
@@ -184,9 +189,8 @@ flowchart TD
 Berdasarkan referensi *output* riil analis (studi kasus BNI Jember), sistem menghasilkan **tiga output utama** (tanpa otomasi *Push Mail*):
 - **FR-05.1 (Deliverable 1 — File Excel *Raw Data Cleaned & Pivot* `.xlsx` dengan *Excel Engineering*):**
   - Menghasilkan file `.xlsx` final menggunakan **`xlsxwriter`** (workbook baru) dan **`openpyxl`** (template Excel klien):
-    - Sheet **`News_Clean`**: *Raw data cleaned* siap pakai lengkap dengan `Date` & `Time` terpisah, *Client Custom Tier* (mis. `TIER BNI`), `Content_Type`, `Spokesperson`, `Jabatan`, `Nama_Isu`, `Newstrends` terstandardisasi, `Flag_Cutoff_00`, serta kolom *ad-hoc* (`Kluster`, `Paid/Earned`). Dilengkapi *Excel Table*, *freeze panes*, *auto-width*, *clickable hyperlink* URL, dan **Conditional Formatting**.
-    - Sheet **`Takeout_Spam` / `Takedown`**: Daftar berita yang di-*takeout*/*takedown* (*spam, iklan, newswire, isu negatif sensitif*) lengkap dengan kolom **`Alasan_Spam`** untuk mempermudah validasi analis.
-    - Sheet **`Statements`** (terfilter) dan Sheet **`Pivot`**: Menggunakan **rumus Excel dinamis (`COUNTIFS`, `SUM`)** yang 100% bebas error `#REF!` serta *Native Excel Chart*.
+    - Sheet **`News`** (Unified Clean + Takeout): Menggabungkan seluruh baris **`Keep`** (di atas) maupun **`Takeout`** (di bawah dengan *highlight* warna lembut/abu-abu) dalam **satu sheet utama `News`** lengkap dengan `Date` & `Time` terpisah, *Client Custom Tier* (mis. `TIER BNI`), `Status_Takeout`, `Alasan_Spam`, `Content_Type`, `Spokesperson`, `Jabatan`, `Nama_Isu`, `Newstrends` terstandardisasi, `Flag_Cutoff_00`, serta **Custom Columns** (`Kluster`, `Paid_Earned`). Dilengkapi **AutoFilter** pada header, *freeze panes*, *auto-width*, *clickable hyperlink* URL, dan **Conditional Formatting** (tidak lagi memisahkan baris `Takeout` ke sheet terpisah).
+    - Sheet **`Statements`** (terfilter `Keep` & bebas duplikat `Report id` dan `Name`) dan Sheet **`Pivot`**: Menggunakan **rumus Excel dinamis (`COUNTIFS` / `SUMIFS`) yang secara ketat hanya menghitung baris `Status_Takeout == "Keep"`** (100% bebas error `#REF!`) serta *Native Excel Chart* dinamis mengikuti **`pivot_config`** klien.
 - **FR-05.2 (Deliverable 2 — File Laporan Presentasi / Dokumen Visual `.pptx` / `.pdf` dengan Anti-Mismatch):**
   - AI **dilarang** menyusun tabel daftar berita atau menuliskan ulang URL/Nama Media secara bebas.
   - Seluruh daftar berita *highlight* (termasuk 2–3 berita positif/negatif kompetitor) diambil langsung oleh Python dari *DataFrame* asli berdasarkan kunci `ID`, sehingga pasangan **`Judul` — `Media Name` — `Media Tier` — `Page/URL`** dijamin **100% akurat dan tidak mungkin tertukar**.
@@ -202,7 +206,7 @@ Untuk mempermudah pengoperasian harian oleh analis non-teknis tanpa harus membuk
   1. **Tab *"Perlu Dicek (`00:00`)"***: Menyaring khusus berita dengan `Flag_Cutoff_00` agar analis dapat memvalidasi batas *cutoff* harian.
   2. **Tab *"Takeout & Alasan Spam"***: Memungkinkan analis meninjau alasan *takeout*, mengembalikan berita ke *Clean*, atau menandai berita negatif sensitif baru untuk langsung disinkronkan ke SQLite `takeout_registry` bulanan.
   3. **Tab *"Berita Rilis & Spokesperson (`0`)"***: Menyaring berita rilis yang narasumbernya bernilai `0` untuk *double check* cepat.
-- **FR-06.3 (Ad-Hoc Column Form & Client Export Column Picker):** Analis dapat menambah/mengubah kolom *ad-hoc* (`Kluster`, `Paid/Earned`) lewat formulir UI, memilih kolom mana saja yang diekspor khusus untuk file Excel klien (*Column Picker*), lalu mengunduh **Output 1 (`.xlsx`)**, **Output 2 (`.pptx` / `.pdf`)**, serta menyalin/mengunduh **Output 3 (Teks *Wording*)** dengan satu klik.
+- **FR-06.3 (Custom Columns, Konfigurasi Pivot/Chart, & Client Export Column Picker):** Analis dapat menambah/mengubah **Custom Columns** (`custom_columns`: `Kluster`, `Paid_Earned`) serta mengatur **Konfigurasi Pivot & Bentuk Chart (`pivot_config`)** per klien lewat formulir UI, memilih kolom mana saja yang diekspor khusus untuk file Excel klien (*Column Picker*), lalu mengunduh **Output 1 (`.xlsx`)**, **Output 2 (`.pptx` / `.pdf`)**, serta menyalin/mengunduh **Output 3 (Teks *Wording*)** dengan satu klik.
 
 ---
 
@@ -225,7 +229,7 @@ Untuk mempermudah pengoperasian harian oleh analis non-teknis tanpa harus membuk
 | **`Flag_Cutoff_00`** | **Kolom Baru** | Bernilai `WARNING_00:00` jika jam publikasi berita adalah *default* `00:00`, memudahkan verifikasi *cutoff* harian. |
 | **`Content_Type`** | **Kolom Baru** | Klasifikasi **`Rilis`** vs. **`Organik`**. Menentukan berita mana yang wajib masuk ke Pivot *Spokesperson*. |
 | **`Spokesperson`** & **`Jabatan`** | **Kolom Baru** | Diambil dari `Statements` $\rightarrow$ jika kosong diekstrak oleh AI dari `Content` $\rightarrow$ jika tetap tidak ada wajib diisi **`0`**. |
-| **`Kluster`**, **`Paid_Earned`**, **` Custom_*`** | **Kolom Ad-Hoc** | Kolom dinamis yang otomatis ditambahkan dan diisi apabila diaktifkan pada `config.yaml` klien. |
+| **`Kluster`**, **`Paid_Earned`**, **`Custom_*`** | **Custom Columns** | Kolom tambahan klien (`custom_columns`) yang otomatis ditambahkan dan diisi apabila diaktifkan pada `config.yaml` klien. |
 
 ---
 

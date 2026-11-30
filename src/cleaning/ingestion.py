@@ -8,6 +8,8 @@ from typing import Iterable
 
 import pandas as pd
 
+from src.ai_engine.spokesperson import normalize_speaker_name, speaker_name_key
+
 REQUIRED_NEWS_COLUMNS = ("ID", "Title", "Content", "Date", "Media Name", "Page/URL")
 
 # Flexible column aliases encountered across Newstensity export variants
@@ -143,6 +145,47 @@ def read_newstensity_excel(file_path: Path | str) -> IngestedWorkbook:
     )
 
 
+def deduplicate_statements_df(statements_df: pd.DataFrame) -> pd.DataFrame:
+    """Strictly deduplicate `Statements` sheet:
+    1) Normalize `Name` (trim whitespace, consistent capitalization).
+    2) Deduplicate duplicate `(Report id, normalized Name)` rows, keeping richest Position/Quote.
+    3) Deduplicate strictly by `Report id` (max 1 canonical row per article ID, preferring rows
+       with populated Name + Position + longest Quote) so neither `Report id` nor `Name` duplicates.
+    """
+    if statements_df.empty or "Report id" not in statements_df.columns:
+        return statements_df
+
+    df = statements_df.copy()
+    df["Report id"] = df["Report id"].fillna("").astype(str).str.strip()
+    df = df[df["Report id"].ne("") & df["Report id"].str.lower().ne("nan")].copy()
+    if df.empty:
+        return df.reset_index(drop=True)
+
+    for col in ("Name", "Position", "Sentiment", "Quote"):
+        if col not in df.columns:
+            df[col] = ""
+        df[col] = df[col].fillna("").astype(str).str.strip()
+
+    df["Name"] = df["Name"].map(normalize_speaker_name)
+    df["_name_key"] = df["Name"].map(speaker_name_key)
+
+    # Score completeness so the richest statement wins on conflict
+    df["_score"] = (
+        df["Name"].ne("").astype(int) * 100
+        + df["Position"].ne("").astype(int) * 50
+        + df["Quote"].str.len().clip(upper=40)
+    )
+    df = df.sort_values(by="_score", ascending=False, kind="mergesort")
+
+    # Pass A: dedupe (Report id, normalized Name)
+    df = df.drop_duplicates(subset=["Report id", "_name_key"], keep="first")
+    # Pass B: strict anti-duplicate Report id (1 canonical statement row per Report id)
+    df = df.drop_duplicates(subset=["Report id"], keep="first")
+
+    df = df.drop(columns=["_name_key", "_score"]).reset_index(drop=True)
+    return df
+
+
 def ingest_excel_files(file_paths: Iterable[Path | str]) -> IngestedWorkbook:
     """Ingest one or multiple `.xls with Statements` files (supports Daily and Monthly runs)."""
     paths = [Path(p) for p in file_paths]
@@ -151,12 +194,16 @@ def ingest_excel_files(file_paths: Iterable[Path | str]) -> IngestedWorkbook:
 
     workbooks = [read_newstensity_excel(p) for p in paths]
     if len(workbooks) == 1:
-        return workbooks[0]
+        wb = workbooks[0]
+        return IngestedWorkbook(
+            news_df=wb.news_df,
+            statements_df=deduplicate_statements_df(wb.statements_df),
+            source_files=wb.source_files,
+        )
 
     news_df = pd.concat([w.news_df for w in workbooks], ignore_index=True)
     statements_df = pd.concat([w.statements_df for w in workbooks], ignore_index=True)
-    if not statements_df.empty:
-        statements_df = statements_df.drop_duplicates().reset_index(drop=True)
+    statements_df = deduplicate_statements_df(statements_df)
     return IngestedWorkbook(
         news_df=news_df,
         statements_df=statements_df,
@@ -172,19 +219,19 @@ def attach_tier1_spokesperson(
     Saves 70%+ LLM extraction tokens (FR-03.3, SAD.md Section 3B).
     """
     df = news_df.copy()
+    deduped_stmts = deduplicate_statements_df(statements_df)
     stmt_lookup: dict[str, tuple[str, str]] = {}
 
-    if not statements_df.empty and "Report id" in statements_df.columns:
-        for _, row in statements_df.iterrows():
+    if not deduped_stmts.empty and "Report id" in deduped_stmts.columns:
+        for _, row in deduped_stmts.iterrows():
             rid = str(row.get("Report id", "")).strip()
-            name = str(row.get("Name", "")).strip()
+            name = normalize_speaker_name(row.get("Name", ""))
             pos = str(row.get("Position", "")).strip()
-            if not rid or not name or name in {"0", "-"}:
+            if not rid or not name:
                 continue
             if rid not in stmt_lookup:
                 stmt_lookup[rid] = (name, pos)
             else:
-                # Prefer entry that also has Position populated
                 prev_name, prev_pos = stmt_lookup[rid]
                 if not prev_pos and pos:
                     stmt_lookup[rid] = (name, pos)

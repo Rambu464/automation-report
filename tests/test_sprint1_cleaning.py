@@ -251,7 +251,7 @@ def test_url_normalization_and_domain_extraction() -> None:
 
 
 def test_client_config_loader_and_roundtrip(tmp_path: Path) -> None:
-    cfg = load_client_config("bri", clients_dir=Path("clients"))
+    cfg = load_client_config("bri", clients_dir=Path("tests/fixtures/clients"))
     assert cfg.client_id == "bri"
     assert cfg.media_and_spokesperson.custom_tier.excel_column_name == "TIER BRI"
     assert len(cfg.adhoc_columns) == 2
@@ -382,7 +382,7 @@ def test_full_sprint1_precleaning_pipeline(tmp_path: Path) -> None:
     )
 
     excel_path = _create_sample_excel(tmp_path / "sample_newstensity.xlsx")
-    pipeline = PreCleaningPipeline(db=db, clients_dir=Path("clients"))
+    pipeline = PreCleaningPipeline(db=db, clients_dir=Path("tests/fixtures/clients"))
 
     result = pipeline.run(
         excel_paths=excel_path,
@@ -563,7 +563,7 @@ def test_client_custom_tier_priority_and_raw_fallback(tmp_path: Path) -> None:
     with pd.ExcelWriter(raw_excel, engine="openpyxl") as writer:
         pd.DataFrame(rows).to_excel(writer, sheet_name="News", index=False)
 
-    pipeline = PreCleaningPipeline(db=db, clients_dir=Path("clients"))
+    pipeline = PreCleaningPipeline(db=db, clients_dir=Path("tests/fixtures/clients"))
     result = pipeline.run(excel_paths=raw_excel, client_id="bni", cutoff_datetime="2026-11-19 15:00")
     df = result.news_df.set_index("ID")
 

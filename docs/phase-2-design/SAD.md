@@ -132,8 +132,12 @@ Pada laporan harian maupun krisis, klien kerap mengirimkan daftar tautan berita 
    - **Cocok `Takedown`:** Otomatis menandai `Status_Takeout = "Takeout"`, `Alasan_Spam = "Takeout - Daftar Takedown Klien"`, dan langsung mendaftarkan `ID` + `URL`-nya ke SQLite **`takeout_registry`** agar sinkron hingga *Monthly Report*.
    - **Cocok `Req Upload`:** Mengisi kolom bantu **`Status_Req_Upload = "Matched (Req Upload)"`** (serta menghasilkan ringkasan berapa URL `Req Upload` yang sudah ter-*crawl* vs. belum ditemukan pada data mentah).
 
-### B. Algoritma 3-Tingkat Ekstraksi *Spokesperson & Jabatan* (`Statements` $\rightarrow$ `Content` $\rightarrow$ `0`)
-Penyusunan *Pivot Spokesperson & Jabatan* (wajib untuk berita **Rilis**) adalah tahap yang paling menguras waktu analis. Sistem mengotomasinya dengan alur keputusan berikut:
+### B. Algoritma 3-Tingkat Ekstraksi *Spokesperson & Jabatan* (`Statements` $\rightarrow$ `Content` $\rightarrow$ `0`) & Deduplikasi Ketat
+Penyusunan *Pivot Spokesperson & Jabatan* (wajib untuk berita **Rilis**) adalah tahap yang paling menguras waktu analis. Sistem menerapkan **deduplikasi ketat** pada `Statements` (`deduplicate_statements_df()`) dan normalisasi teks nama narasumber (`normalize_speaker_name()` / `speaker_name_key()` / `dedupe_speaker_names()`) untuk memastikan:
+- **0 duplikat `Report id` / `ID`** pada sheet `Statements` (menyimpan baris terlengkap per artikel).
+- **0 duplikat `Name`** (*case-insensitive*, trim spasi, penyeragaman format) baik di dalam satu sel berita maupun pada tabel rekap/Pivot `Top Spokesperson` (`spokesperson_rilis`).
+
+Alur keputusan 3-Tingkat:
 
 ```mermaid
 flowchart TD
@@ -150,9 +154,9 @@ flowchart TD
 
 ---
 
-## 4. Desain Standardisasi *Newstrend*, Config Fleksibel, & Kolom *Ad-Hoc* (`config.yaml`)
+## 4. Desain Standardisasi *Newstrend*, Config Fleksibel, Custom Columns, & `pivot_config` (`config.yaml`)
 
-Untuk mengakomodasi aturan spesifik klien (seperti BRI) serta perubahan *template* dan penambahan kolom *ad-hoc* yang sering terjadi, seluruh aturan bisnis didefinisikan secara deklaratif di dalam `clients/<nama_klien>/config.yaml`:
+Untuk mengakomodasi aturan spesifik klien (seperti BRI), jenis laporan `report_type` (`daily`, `weekly`, `monthly`, `adhoc`, `crisis`), perubahan *template*, penambahan **Custom Columns** (*Kolom Tambahan Klien*), serta kebutuhan tabel Pivot & bentuk Chart berbeda per klien, seluruh aturan bisnis didefinisikan secara deklaratif di dalam `clients/<nama_klien>/config.yaml`:
 
 ```yaml
 client_id: "bri"
@@ -198,14 +202,36 @@ media_and_spokesperson:
   spokesperson_fallback_to_content: true
   spokesperson_missing_value: "0" # Wajib diisi 0 jika tidak ada di Statements maupun Content
 
-# 4. Kolom Tambahan Ad-Hoc (Dapat ditambah/diubah analis kapan saja)
-adhoc_columns:
+# 4. Custom Columns — Kolom Tambahan Klien (kompatibel mundur dengan key legacy `adhoc_columns`)
+custom_columns:
   - name: "Kluster"
     description: "Kelompokkan ke dalam: Korporasi & Keuangan, UMKM & KUR, Layanan Digital (BRImo), CSR, atau Hukum/Kriminal"
   - name: "Paid_Earned"
     description: "Klasifikasikan menjadi 'Paid' (jika advertorial/rilis berbayar/media bazar) atau 'Earned' (jika liputan organik jurnalis)"
 
-# 5. Konfigurasi Kurasi Kompetitor (Opsional: set enabled: false untuk laporan krisis/single-brand)
+# 5. Konfigurasi Request Pivot & Bentuk Chart Per Klien (100% deterministik di Python)
+pivot_config:
+  - id: "sentiment_dist"
+    title: "Distribusi Sentimen"
+    row_field: "Sentiment"
+    metric: "count"             # count | sum_views | sum_pr_value
+    top_n: 10
+    include_percentage: true
+    chart_type: "donut"         # none | bar | horizontal_bar | stacked_bar | pie | donut | line
+    chart_target: "both"        # excel | pptx | both
+    enabled: true
+  - id: "top_newstrends"
+    title: "Top Newstrends vs Sentiment"
+    row_field: "Newstrends"
+    col_field: "Sentiment"
+    metric: "count"
+    top_n: 10
+    include_percentage: true
+    chart_type: "stacked_bar"
+    chart_target: "both"
+    enabled: true
+
+# 6. Konfigurasi Kurasi Kompetitor (Opsional: set enabled: false untuk laporan krisis/single-brand)
 competitors:
   enabled: true
   entities: ["Bank Mandiri", "BCA", "BNI", "BTN"]
@@ -213,7 +239,7 @@ competitors:
   daily_highlight_count_per_sentiment: 3 # Pilih 2-3 berita positif & negatif terbaik per kompetitor
   prioritize_by_media_tier: ["Tier 1", "Tier 2", "Tier 3"]
 
-# 6. Konfigurasi Template Output (PPTX & Wording)
+# 7. Konfigurasi Template Output (PPTX & Wording)
 output_templates:
   pptx_template_path: "clients/bri/template_daily.pptx"
   excel_template_path: null            # null = generate workbook baru via xlsxwriter
@@ -221,8 +247,8 @@ output_templates:
 ```
 
 ### Keunggulan Desain `config.yaml` Ini:
-- Ketika klien tiba-tiba meminta kolom baru (misalnya `Kluster`, `Paid/Earned`, atau `Sub_Program`), engineer/analis **cukup menambahkan 3 baris di bagian `adhoc_columns` pada `config.yaml`**.
-- Modul Python (`Pydantic` dynamic model builder) otomatis menyertakan kolom tersebut ke dalam *prompt batch* AI dan otomatis menampilkannya sebagai kolom baru di file Excel final maupun di sheet `Pivot`.
+- Ketika klien meminta kolom tambahan baru (misalnya `Kluster`, `Paid_Earned`, atau `Sub_Program`), analis cukup menambahkannya di **`custom_columns`** melalui Web UI (atau YAML); parser tetap kompatibel mundur apabila file YAML lama masih memakai `adhoc_columns`.
+- Melalui **`pivot_config`**, analis dapat mengatur daftar Pivot & bentuk grafik (`bar`, `horizontal_bar`, `stacked_bar`, `pie`, `donut`, `line`, `none`) serta targetnya (`excel`, `pptx`, `both`) per klien tanpa mengubah kode inti. Perhitungan tetap **100% deterministik di Python** (`pandas`, `xlsxwriter`, `matplotlib`), hanya dari baris `Status_Takeout == "Keep"`.
 
 ---
 
@@ -271,7 +297,7 @@ Untuk memastikan pemrosesan 800 baris selalu selesai dalam **$< 3$ menit**, beba
 ## 6. Desain Auto-Pivot Engine, `report_payload.json`, & Anti-Mismatch 3 Output Klien
 
 ### A. Struktur `report_payload.json` (*Single Source of Truth*)
-Setelah 3-Pass AI selesai (atau setelah analis menyimpan revisi di tab QC Web UI) dan Python memisahkan baris `Status_Takeout == "Takeout"` ke sheet `Takeout_Spam`, Python (`pandas`) menyusun **`report_payload.json`** dari data bersih (`Status_Takeout == "Keep"`). File inilah satu-satunya sumber angka bagi **Excel Pivot**, **Slide PPTX/PDF**, dan **Teks *Wording***:
+Setelah 3-Pass AI selesai (atau setelah analis menyimpan revisi di tab QC Web UI), seluruh baris (`Keep` maupun `Takeout`) tetap digabungkan di satu sheet utama **`News`** pada output Excel, sementara Python (`pandas`) menyusun **`report_payload.json`** **secara ketat HANYA dari baris `Status_Takeout == "Keep"`** (termasuk `configured_pivots` sesuai `pivot_config` klien dan `custom_column_breakdowns`). File inilah satu-satunya sumber angka bagi **Excel Pivot**, **Slide PPTX/PDF**, dan **Teks *Wording***:
 
 1. **Pivot 1 — Tipe Media (`Media Type` & `Media Type Detail`):** Distribusi pemberitaan *Online, Print, Electronic* serta rincian *Organik vs. Media Bazar*, `tier_bino`, dan *Custom Tier* klien (`TIER BRI` / `TIER BNI`).
 2. **Pivot 2 — `Newstrends` & `Nama_Isu` vs. Sentimen:** Rekapitulasi isu utama lengkap dengan kalimat aktif `Newstrends` (berawalan `"Kasus..."` untuk negatif, `"Tanggapan..."` untuk netral) beserta jumlah berita positif, netral, negatif.
@@ -327,15 +353,15 @@ flowchart TD
 
     PreClean --> AIBatch["3. 3-Pass AI Semantic, Spokesperson, & Narrative Engine<br/>- Pass 1: Micro-Batch (25-35 baris, idx mapping) -> Takeout/Alasan, Rilis/Organik, Spokesperson Fallback, Ad-Hoc<br/>- Pass 2: Global Newstrend Normalization ('Kasus...'/'Tanggapan...') + Negative Issue Memory<br/>- Pass 3: Narrative Engine dari report_payload.json (Executive Summary & Arah Percakapan Wording)"]
 
-    AIBatch -->|"Join via ID Asli (100% Anti-Mismatch URL)"| CleanDF["4. DataFrame Terverifikasi & Auto-Pivot (Python pandas)<br/>- Pisahkan Sheet News_Clean vs Sheet Takeout_Spam/Takedown<br/>- Buat Pivot Tipe Media, Newstrend, Nama Isu, Spokesperson Rilis<br/>- Pilih 2-3 Berita Positif/Negatif Kompetitor by Tier"]
+    AIBatch -->|"Join via ID Asli (100% Anti-Mismatch URL)"| CleanDF["4. DataFrame Terverifikasi & Auto-Pivot (Python pandas)<br/>- Gabung Keep + Takeout di 1 Sheet News (Highlight Abu-Abu + AutoFilter)<br/>- Hitung Pivot & configured_pivots HANYA dari Status_Takeout == 'Keep'<br/>- Pilih 2-3 Berita Positif/Negatif Kompetitor by Tier"]
 
-    CleanDF --> OutExcel["Output 1 Klien: Excel Raw Data Cleaned (.xlsx)<br/>- Sheet News_Clean (+Custom Tier, Kolom Ad-Hoc & Spokesperson)<br/>- Sheet Takeout_Spam/Takedown (+Alasan_Spam untuk QC)<br/>- Sheet Statements & Sheet Pivot Dinamis (Bebas #REF!)"]
-    CleanDF --> OutPPTPDF["Output 2 Klien: Report Visual (.pptx / .pdf)<br/>Injeksi Tabel, Grafik, & Daftar Berita ke Template Klien<br/>(Nama Media & URL dijamin 100% sesuai baris Excel asli)"]
+    CleanDF --> OutExcel["Output 1 Klien: Excel Raw Data Cleaned (.xlsx)<br/>- Sheet News (Unified Keep + Takeout, +Custom Tier, Custom Columns & Alasan_Spam)<br/>- Sheet Statements (Dedup ID & Name) & Sheet Pivot Dinamis (COUNTIFS Keep + Native Charts)"]
+    CleanDF --> OutPPTPDF["Output 2 Klien: Report Visual (.pptx / .pdf)<br/>Injeksi Tabel, Grafik Dinamis (pivot_config), & Daftar Berita ke Template Klien<br/>(Nama Media & URL dijamin 100% sesuai baris Excel asli)"]
     CleanDF --> OutWording["Output 3 Klien: Teks Wording (.txt / Copy Web UI)<br/>Ringkasan Sentimen, Tier, Timeline, & Arah Percakapan<br/>(100% Sinkron Angka dengan PPTX)"]
 ```
 
 Dengan arsitektur ini:
-1. **Validasi Analis Sangat Cepat:** Analis dapat membuka sheet `Takeout_Spam` dan langsung melihat kolom **`Alasan_Spam`** untuk setiap berita yang dibuang, serta memeriksa baris berwarna kuning pada **`Flag_Cutoff_00`** untuk berita berjam `00:00`.
+1. **Validasi Analis Sangat Cepat:** Analis cukup membuka satu sheet **`News`** lengkap dengan **AutoFilter** pada header, melihat langsung baris `Takeout` yang di-highlight abu-abu beserta **`Alasan_Spam`**, serta memeriksa baris kuning pada **`Flag_Cutoff_00`** untuk berita berjam `00:00` — sementara seluruh rumus `Pivot` (`COUNTIFS(..., "Keep", ...)`) tetap 100% bersih dari berita Takeout.
 2. **Pekerjaan Terberat Analis Terotomasi Penuh:** Pencarian `Spokesperson` & `Jabatan` untuk berita rilis (`Statements` $\rightarrow$ `Content` $\rightarrow$ `0`) dan penulisan kalimat aktif `Newstrends` berawalan `"Kasus..."` / `"Tanggapan..."` selesai secara otomatis dalam hitungan menit.
 3. **Zero URL/Media Mismatch:** Tidak ada lagi kejadian nama media A tertukar dengan URL media B pada laporan akhir karena AI tidak pernah diizinkan menyusun atau menyalin tabel URL.
 
@@ -361,14 +387,14 @@ Newstensity/
 ```
 
 ### B. Daftar Endpoint Utama FastAPI (`backend/`)
-1. `GET /api/projects`, `POST /api/projects`, `DELETE /api/projects/{project_id}` — Manajemen **Project / Kasus** persisten di SQLite (1 kasus = 1 project; menyimpan relasi ke `latest_job_id`, klien, *cutoff*, status tahap `draft` / `raw_uploaded` / `precleaned` / `completed`, dan ringkasan angka sehingga tetap utuh meski server di-*restart*).
+1. `GET /api/projects`, `POST /api/projects`, `DELETE /api/projects/{project_id}` — Manajemen **Project / Kasus** persisten di SQLite (1 kasus = 1 project; mendukung `report_type`: `daily`, `weekly`, `monthly`, `adhoc`, `crisis`; menyimpan relasi ke `latest_job_id`, klien, *cutoff*, status tahap `draft` / `raw_uploaded` / `precleaned` / `completed`, dan ringkasan angka sehingga tetap utuh meski server di-*restart*).
 2. **Alur Step-by-Step Pipeline (3 Tahap Modular) + Shortcut Run-All:**
    - `POST /api/projects/{project_id}/stage-raw` — **Tahap 1 (Input Raw Data):** Menerima file `.xls with Statements` & `cutoff_datetime`, mengekstrak preview mentah (`raw_preview.json`, 0 token AI, tanpa SSE), membuat `job_id` berstatus `raw_uploaded`.
    - `POST /api/jobs/{job_id}/run-preclean` & `GET /api/jobs/{job_id}/preclean-preview` — **Tahap 2 (Pre-Cleaning & Media Tier):** Menjalankan `PreCleaningPipeline` (0 token AI), menyimpan `news.json`, `statements.json`, & `report_payload.json` awal, serta menyediakan data perbandingan **Preview Raw Awal** vs. **Hasil Bersih (`Keep`/`Takeout` + Tier)** (`status = precleaned`).
    - `POST /api/jobs/{job_id}/run-ai` & `GET /api/process/{job_id}/stream` (**SSE**) — **Tahap 3 (3-Pass Cloud AI Engine):** Menjalankan `AIEnginePipeline` (Pass 1–3) pada `news.json` hasil pre-clean (menghormati editan QC sebelumnya & `ai_batch_cache` `human_qc`) dengan *real-time* SSE progress per batch (`status = completed`).
    - `POST /api/upload` — Endpoint *one-shot* (*Pre-Clean + AI* sekaligus) untuk kompatibilitas backward dan tombol pintas **`▶ Jalankan Semua`**.
 3. `GET /api/qc/{job_id}`, `PATCH /api/qc/{job_id}`, & `POST /api/qc/{job_id}/rows` — Mengambil, menyunting inline, dan menambah baris manual *Req Upload* di **Tabel QC Interaktif** (otomatis *sync* ke `takeout_registry`, `ai_batch_cache` dengan `"source": "human_qc"` + perwakilan klaster, auto-lookup `client_media_tier`, serta regenerasi `report_payload.json`).
-4. `GET /api/clients`, `POST /api/clients`, `DELETE /api/clients/{client_id}`, `GET/PUT /api/clients/{client_id}/config`, `POST /api/clients/{client_id}/template-pptx`, `GET/POST /api/clients/{client_id}/custom-tier/*`, & `GET/POST/DELETE /api/clients/{client_id}/takedowns` — Manajemen penuh profil klien (termasuk hapus profil klien & override tier-nya), **Kolom Ad-Hoc**, **Sentiment & Newstrend Brief**, **Custom Media Tier** (`client_media_tier`), **Daftar Takedown Klien** (`takeout_registry`), dan unggah template `.pptx`.
+4. `GET /api/clients`, `POST /api/clients`, `DELETE /api/clients/{client_id}`, `GET/PUT /api/clients/{client_id}/config`, `POST /api/clients/{client_id}/template-pptx`, `GET/POST /api/clients/{client_id}/custom-tier/*`, & `GET/POST/DELETE /api/clients/{client_id}/takedowns` — Manajemen penuh profil klien (termasuk hapus profil klien & override tier-nya), **Custom Columns (`custom_columns`)**, **Konfigurasi Pivot & Bentuk Chart (`pivot_config`)**, **Sentiment & Newstrend Brief**, **Custom Media Tier** (`client_media_tier`), **Daftar Takedown Klien** (`takeout_registry`), dan unggah template `.pptx`.
 5. `GET /api/system/ai-status` & `PUT /api/system/ai-settings` — Pengaturan API Keys, `AI_PROVIDER_ORDER` (pemilihan primary provider & urutan fallback), `ai_batch_size`, dan `ai_max_concurrency` ke `.env` secara *live* tanpa restart backend.
 6. `GET /api/export/{job_id}`, `POST /api/export/{job_id}`, & `GET /api/export/{job_id}/download/{artifact}` — Menghasilkan, memuat ulang (persisten saat browser di-*refresh*), dan mengunduh/menyalin **3 Output Utama**: (1) Excel *Raw Data Cleaned & Pivot* (`.xlsx` sesuai *Column Picker*), (2) Report Visual (`.pptx` *smart in-place template update* / `.pdf`), dan (3) Teks ***Wording*** (`.txt` + *Copy-to-Clipboard*).
 
@@ -392,5 +418,5 @@ Newstensity/
 | Tahap Excel | Library Python | Fungsi Spesifik |
 | :--- | :--- | :--- |
 | **Pembacaan `.xls`/`.xlsx`** | **`python-calamine`** *(via `pandas`)* | Membaca file export `.xls`/`.xlsx` dari Newstensity 5–10x lebih cepat dan bebas *error* format XML/binary lama. |
-| **Pembuatan Workbook Baru** | **`xlsxwriter`** | Menulis `News_Clean`, `Takeout_Spam`, `Statements`, dan `Pivot` lengkap dengan **rumus Excel dinamis (`COUNTIFS`, `SUM`)** agar perubahan manual analis di Excel langsung memperbarui angka & grafik Pivot; disertai *Conditional Formatting* (kuning `00:00`, merah/hijau sentimen), *Excel Table*, *freeze panes*, *auto-width*, & *clickable URL*. |
+| **Pembuatan Workbook Baru** | **`xlsxwriter`** | Menulis **3 sheet**: **`News`** (gabungan `Keep` + `Takeout` dengan *highlight* abu-abu `#F2F2F2` pada baris `Takeout` & **AutoFilter** header), **`Statements`** (terfilter `Keep` & bebas duplikat `Report id`/`Name`), dan **`Pivot`** yang digerakkan dinamis oleh **`pivot_config`** menggunakan **rumus Excel `COUNTIFS`/`SUMIFS` dengan filter ketat `Status_Takeout == "Keep"`** + *Native Excel Chart* sesuai `chart_type`; disertai *Conditional Formatting* (kuning `00:00`, merah/hijau sentimen), *freeze panes*, *auto-width*, & *clickable URL*. |
 | **Injeksi ke Template Excel Klien** | **`openpyxl`** | Digunakan apabila klien memiliki file *template* Excel baku dengan desain/*Pivot Table* bawaan yang harus dipertahankan saat data bersih disuntikkan. |

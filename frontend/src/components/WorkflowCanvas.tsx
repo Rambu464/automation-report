@@ -193,7 +193,7 @@ export default function WorkflowCanvas({
                     3-Pass Cloud AI Engine
                   </div>
                   <div className="text-[11px] text-zinc-500">
-                    Sentimen · Newstrend · Spokesperson · Ad-Hoc
+                    Sentimen · Newstrend · Spokesperson · Custom Columns
                   </div>
                 </div>
               </div>

@@ -48,6 +48,7 @@ export interface QCResponse {
   client_id: string;
   status: string;
   columns: string[];
+  custom_columns?: string[];
   adhoc_columns: string[];
   tab_counts: QCTabCounts;
   url_match_summary: {
@@ -78,9 +79,24 @@ export interface QCResponse {
   rows: QCRow[];
 }
 
-export interface AdhocColumn {
+export interface CustomColumn {
   name: string;
   description: string;
+}
+
+export type AdhocColumn = CustomColumn;
+
+export interface PivotItemConfigData {
+  id: string;
+  title: string;
+  row_field: string;
+  col_field?: string | null;
+  metric: "count" | "sum_views" | "sum_pr_value";
+  top_n?: number | null;
+  include_percentage: boolean;
+  chart_type: "none" | "bar" | "horizontal_bar" | "stacked_bar" | "pie" | "donut" | "line";
+  chart_target: "excel" | "pptx" | "both";
+  enabled: boolean;
 }
 
 export interface SentimentBriefData {
@@ -112,7 +128,9 @@ export interface ClientConfigData {
   client_id: string;
   client_name: string;
   focus_type: "brand_only" | "brand_and_competitor" | "crisis";
-  adhoc_columns: AdhocColumn[];
+  custom_columns: CustomColumn[];
+  adhoc_columns?: CustomColumn[];
+  pivot_config?: PivotItemConfigData[];
   sentiment_brief?: SentimentBriefData;
   newstrend_brief?: NewstrendBriefData;
   [key: string]: unknown;
@@ -131,7 +149,7 @@ export interface ProjectItem {
   project_id: string;
   name: string;
   client_id: string;
-  report_type: "daily" | "weekly" | "monthly" | "crisis";
+  report_type: "daily" | "weekly" | "monthly" | "adhoc" | "crisis";
   cutoff_datetime: string;
   latest_job_id: string;
   status: "draft" | "running" | "completed" | "failed";
@@ -152,7 +170,7 @@ export async function fetchProjects(): Promise<ProjectItem[]> {
 export async function createProject(payload: {
   name: string;
   client_id: string;
-  report_type: "daily" | "weekly" | "monthly" | "crisis";
+  report_type: "daily" | "weekly" | "monthly" | "adhoc" | "crisis";
   cutoff_datetime: string;
 }): Promise<ProjectItem> {
   const res = await fetch(`${API_BASE}/api/projects`, {

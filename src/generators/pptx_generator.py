@@ -62,6 +62,105 @@ def _render_sentiment_chart_png(sentiment_summary: dict[str, int]) -> io.BytesIO
     return buf
 
 
+def _render_configured_chart_png(pivot_item: dict[str, Any]) -> io.BytesIO:
+    """Render any `pivot_config` item deterministically into a PNG chart (`bar`, `horizontal_bar`,
+    `stacked_bar`, `pie`, `donut`, `line`) using matplotlib."""
+    chart_type = str(pivot_item.get("chart_type") or "bar")
+    title = str(pivot_item.get("title") or "Chart")
+    rows: list[dict[str, Any]] = pivot_item.get("rows") or []
+    col_labels: list[str] = pivot_item.get("col_labels") or []
+
+    fig, ax = plt.subplots(figsize=(5.6, 3.8), dpi=150)
+    if not rows:
+        ax.text(0.5, 0.5, "No Data", ha="center", va="center", fontsize=12)
+        ax.axis("off")
+    else:
+        labels = [str(r.get("label", ""))[:28] for r in rows]
+        totals = [int(r.get("value", r.get("total", 0))) for r in rows]
+        sent_colors = {"positive": "#2E7D32", "neutral": "#757575", "negative": "#C62828"}
+        palette = ["#1F4E78", "#2E7D32", "#0284C7", "#D97706", "#C62828", "#6B7280", "#4F46E5"]
+
+        if chart_type in {"pie", "donut"}:
+            colors = [
+                sent_colors.get(lbl.lower(), palette[i % len(palette)])
+                for i, lbl in enumerate(labels)
+            ]
+            wedgeprops = {"width": 0.45} if chart_type == "donut" else {}
+            if sum(totals) > 0:
+                ax.pie(
+                    totals,
+                    labels=labels,
+                    autopct="%1.1f%%",
+                    colors=colors,
+                    startangle=90,
+                    wedgeprops=wedgeprops,
+                    textprops={"fontsize": 8},
+                )
+            else:
+                ax.text(0.5, 0.5, "No Data", ha="center", va="center", fontsize=12)
+                ax.axis("off")
+        elif chart_type == "line":
+            if col_labels:
+                for idx, c_lbl in enumerate(col_labels):
+                    vals = [int((r.get("values") or [0] * len(col_labels))[idx]) for r in rows]
+                    ax.plot(
+                        labels,
+                        vals,
+                        marker="o",
+                        label=c_lbl.capitalize(),
+                        color=sent_colors.get(c_lbl.lower(), palette[idx % len(palette)]),
+                    )
+                ax.legend(fontsize=8)
+            else:
+                ax.plot(labels, totals, marker="o", color="#1F4E78")
+            ax.tick_params(axis="x", rotation=30, labelsize=8)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+        elif chart_type == "horizontal_bar":
+            y_pos = list(range(len(labels)))
+            ax.barh(y_pos, totals, color="#1F4E78")
+            ax.set_yticks(y_pos)
+            ax.set_yticklabels(labels, fontsize=8)
+            ax.invert_yaxis()
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+        elif chart_type == "stacked_bar" and col_labels:
+            bottom = [0] * len(rows)
+            for idx, c_lbl in enumerate(col_labels):
+                vals = [int((r.get("values") or [0] * len(col_labels))[idx]) for r in rows]
+                ax.bar(
+                    labels,
+                    vals,
+                    bottom=bottom,
+                    label=c_lbl.capitalize(),
+                    color=sent_colors.get(c_lbl.lower(), palette[idx % len(palette)]),
+                )
+                bottom = [b + v for b, v in zip(bottom, vals)]
+            ax.tick_params(axis="x", rotation=25, labelsize=7)
+            ax.legend(fontsize=8)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+        else:
+            # Default vertical bar
+            colors = [
+                sent_colors.get(lbl.lower(), "#1F4E78")
+                for lbl in labels
+            ]
+            ax.bar(labels, totals, color=colors, width=0.55)
+            ax.tick_params(axis="x", rotation=25, labelsize=8)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+
+        ax.set_title(title, fontsize=11, fontweight="bold", color="#1F4E78")
+
+    plt.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
 def _add_slide_title(slide: Any, title: str, subtitle: str = "") -> None:
     tb = slide.shapes.add_textbox(Inches(0.6), Inches(0.3), Inches(12.1), Inches(0.8))
     tf = tb.text_frame
@@ -276,6 +375,25 @@ def generate_pptx_report(
             if bg is not None:
                 url_cell.fill.solid()
                 url_cell.fill.fore_color.rgb = bg
+
+    # --- Configured Custom Pivot Charts (from client `pivot_config` targeting pptx/both) ---
+    pptx_pivots = [
+        p
+        for p in (report_payload.get("configured_pivots") or [])
+        if p.get("chart_type") not in {None, "", "none"}
+        and p.get("chart_target") in {"pptx", "both"}
+        and p.get("rows")
+    ]
+    for i in range(0, len(pptx_pivots), 2):
+        pair = pptx_pivots[i : i + 2]
+        s_dyn = prs.slides.add_slide(blank_layout)
+        titles_joined = "  &  ".join(str(p.get("title", "")) for p in pair)
+        _add_slide_title(s_dyn, "Visualisasi Pivot Klien", titles_joined)
+        for slot_idx, p_item in enumerate(pair):
+            img_buf = _render_configured_chart_png(p_item)
+            left_in = Inches(0.5 if slot_idx == 0 else 6.8)
+            width_in = Inches(6.0 if len(pair) == 2 else 11.5)
+            s_dyn.shapes.add_picture(img_buf, left_in, Inches(1.45), width=width_in)
 
     prs.save(str(out))
     return out

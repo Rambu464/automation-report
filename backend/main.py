@@ -72,7 +72,7 @@ class CreateClientRequest(BaseModel):
     client_id: str = Field(..., min_length=2, max_length=40)
     client_name: str = Field(..., min_length=2, max_length=120)
     focus_type: Literal["brand_only", "brand_and_competitor", "crisis"] = "brand_and_competitor"
-    custom_tier_enabled: bool = True
+    custom_tier_enabled: bool = False
     custom_tier_column: str = ""
     competitors: list[str] = Field(default_factory=list)
 
@@ -80,7 +80,7 @@ class CreateClientRequest(BaseModel):
 class CreateProjectRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     client_id: str = Field(..., min_length=1, max_length=40)
-    report_type: Literal["daily", "weekly", "monthly", "crisis"] = "daily"
+    report_type: Literal["daily", "weekly", "monthly", "adhoc", "crisis"] = "daily"
     cutoff_datetime: str = ""
 
 
@@ -577,6 +577,14 @@ def create_app(
                 client_id=client_id,
                 repo=repo,
             )
+            if count > 0:
+                try:
+                    cfg = load_client_config(client_id, clients_dir=cfg_settings.clients_dir)
+                    if not cfg.media_and_spokesperson.custom_tier.enabled:
+                        cfg.media_and_spokesperson.custom_tier.enabled = True
+                        save_client_config(cfg, clients_dir=cfg_settings.clients_dir)
+                except FileNotFoundError:
+                    pass
             return {
                 "status": "imported",
                 "client_id": client_id.strip().lower(),

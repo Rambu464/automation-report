@@ -55,6 +55,8 @@ def build_report_payload(
         "media_breakdown": pivot_data["media_breakdown"],
         "pivots": pivot_data["pivots"],
         "adhoc_breakdowns": pivot_data["adhoc_breakdowns"],
+        "custom_column_breakdowns": pivot_data["custom_column_breakdowns"],
+        "configured_pivots": pivot_data["configured_pivots"],
         "competitor_highlights": competitor_highlights,
         "social_media_optional": social_media_optional,
     }

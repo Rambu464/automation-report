@@ -97,7 +97,7 @@ export default function ClientsGrid({
         client_id: newClientId.trim(),
         client_name: newClientName.trim(),
         focus_type: newFocusType,
-        custom_tier_enabled: true,
+        custom_tier_enabled: Boolean(newTierCol.trim()),
         custom_tier_column: newTierCol.trim(),
         competitors: parsedCompetitors,
       });
@@ -123,7 +123,7 @@ export default function ClientsGrid({
         <div>
           <h1 className="text-xl font-bold text-zinc-900">Konfigurasi Klien</h1>
           <p className="mt-1 text-xs text-zinc-500">
-            Pilih kartu klien untuk mengatur kolom Ad-Hoc, Custom Media Tier, Brief Sentimen, dan Template PPTX, atau buat profil klien baru.
+            Pilih kartu klien untuk mengatur Custom Columns, Pivot &amp; Chart, Custom Media Tier, Brief Sentimen, dan Template PPTX, atau buat profil klien baru.
           </p>
         </div>
         <button
@@ -162,7 +162,7 @@ export default function ClientsGrid({
             const tierCol = mediaSpk.custom_tier?.enabled
               ? mediaSpk.custom_tier.excel_column_name || `TIER ${cid.toUpperCase()}`
               : "Tier Standar";
-            const adhocCount = cfg?.adhoc_columns?.length ?? 0;
+            const customColCount = (cfg?.custom_columns || cfg?.adhoc_columns || []).length;
 
             return (
               <div
@@ -223,7 +223,7 @@ export default function ClientsGrid({
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 font-medium text-purple-700">
                       <Layers className="h-3 w-3" />
-                      {adhocCount} Kolom Ad-Hoc
+                      {customColCount} Custom Columns
                     </span>
                   </div>
                 </div>

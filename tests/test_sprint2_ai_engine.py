@@ -248,7 +248,7 @@ async def test_full_3pass_ai_engine_cache_cluster_spokesperson_and_negative_memo
     tmp_path: Path,
 ) -> None:
     db = StateDatabase(tmp_path / "ai_state.db")
-    cfg = load_client_config("bri", clients_dir=Path("clients"))
+    cfg = load_client_config("bri", clients_dir=Path("tests/fixtures/clients"))
 
     # Pre-seed historical negative issue memory
     NegativeIssueMemoryRepo(db).upsert_many(
@@ -399,7 +399,7 @@ async def test_full_3pass_ai_engine_cache_cluster_spokesperson_and_negative_memo
 def test_bni_sentiment_brief_loaded_and_injected_into_pass1_prompt() -> None:
     from src.ai_engine.pass1_classifier import _build_pass1_system_prompt
 
-    bni_cfg = load_client_config("bni", clients_dir=Path("clients"))
+    bni_cfg = load_client_config("bni", clients_dir=Path("tests/fixtures/clients"))
     assert bni_cfg.sentiment_brief.has_content() is True
     assert len(bni_cfg.sentiment_brief.negative_guidelines) >= 15
     assert len(bni_cfg.sentiment_brief.positive_guidelines) >= 15
@@ -440,7 +440,7 @@ async def test_ai_batch_cache_prompt_model_invalidation_and_human_qc_precedence(
 
     db = StateDatabase(tmp_path / "cache_version_state.db")
     cache_repo = AIBatchCacheRepo(db)
-    cfg = load_client_config("bri", clients_dir=Path("clients"))
+    cfg = load_client_config("bri", clients_dir=Path("tests/fixtures/clients"))
     mock_llm = MockLLMClient()
 
     df_in = pd.DataFrame(

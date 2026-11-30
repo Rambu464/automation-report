@@ -21,7 +21,9 @@ export default function NewProjectModal({
 }: NewProjectModalProps) {
   const [name, setName] = useState<string>("");
   const [clientId, setClientId] = useState<string>("");
-  const [reportType, setReportType] = useState<"" | "daily" | "weekly" | "monthly" | "crisis">("");
+  const [reportType, setReportType] = useState<
+    "" | "daily" | "weekly" | "monthly" | "adhoc" | "crisis"
+  >("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -140,7 +142,7 @@ export default function NewProjectModal({
                 value={reportType}
                 onChange={(e) =>
                   setReportType(
-                    e.target.value as "" | "daily" | "weekly" | "monthly" | "crisis"
+                    e.target.value as "" | "daily" | "weekly" | "monthly" | "adhoc" | "crisis"
                   )
                 }
                 className={`w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-600 focus:outline-none ${
@@ -159,8 +161,11 @@ export default function NewProjectModal({
                 <option value="monthly" className="text-zinc-900">
                   Monthly Report
                 </option>
+                <option value="adhoc" className="text-zinc-900">
+                  Ad-Hoc Report
+                </option>
                 <option value="crisis" className="text-zinc-900">
-                  Crisis / Ad-Hoc
+                  Crisis Report
                 </option>
               </select>
             </div>

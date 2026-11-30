@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Plus, Trash2, Save, Upload, CheckCircle2, AlertCircle, Presentation, Building2, BookOpenCheck, FileJson, Sparkles, ShieldBan } from "lucide-react";
+import { Plus, Trash2, Save, Upload, CheckCircle2, AlertCircle, Presentation, Building2, BookOpenCheck, FileJson, Sparkles, ShieldBan, BarChart3 } from "lucide-react";
 import {
   ClientConfigData,
   NewstrendBriefData,
+  PivotItemConfigData,
   SentimentBriefData,
   TakedownItem,
   addClientTakedowns,
@@ -93,12 +94,13 @@ export default function SettingsPanel({
       .catch(() => setTakedowns([]));
   }, [clientId]);
 
-  const handleAddAdhoc = () => {
+  const handleAddCustomCol = () => {
     if (!config || !newColName.trim() || !newColDesc.trim()) return;
+    const existing = config.custom_columns || config.adhoc_columns || [];
     setConfig({
       ...config,
-      adhoc_columns: [
-        ...(config.adhoc_columns || []),
+      custom_columns: [
+        ...existing,
         { name: newColName.trim(), description: newColDesc.trim() },
       ],
     });
@@ -108,14 +110,52 @@ export default function SettingsPanel({
     setCfgMsg("");
   };
 
-  const handleRemoveAdhoc = (name: string) => {
+  const handleRemoveCustomCol = (name: string) => {
     if (!config) return;
+    const existing = config.custom_columns || config.adhoc_columns || [];
     setConfig({
       ...config,
-      adhoc_columns: config.adhoc_columns.filter((c) => c.name !== name),
+      custom_columns: existing.filter((c) => c.name !== name),
     });
     setIsDirty(true);
     setCfgMsg("");
+  };
+
+  const pivotItems: PivotItemConfigData[] = config?.pivot_config || [];
+  const updatePivotItems = (next: PivotItemConfigData[]) => {
+    if (!config) return;
+    setConfig({ ...config, pivot_config: next });
+    setIsDirty(true);
+    setCfgMsg("");
+  };
+
+  const handleUpdatePivotItem = (idx: number, patch: Partial<PivotItemConfigData>) => {
+    updatePivotItems(
+      pivotItems.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleAddPivotItem = () => {
+    const newId = `custom_pivot_${Date.now().toString(36)}`;
+    updatePivotItems([
+      ...pivotItems,
+      {
+        id: newId,
+        title: "Pivot Custom Baru",
+        row_field: (config?.custom_columns || [])[0]?.name || "Media Tier",
+        col_field: null,
+        metric: "count",
+        top_n: 10,
+        include_percentage: true,
+        chart_type: "bar",
+        chart_target: "both",
+        enabled: true,
+      },
+    ]);
+  };
+
+  const handleRemovePivotItem = (idx: number) => {
+    updatePivotItems(pivotItems.filter((_, i) => i !== idx));
   };
 
   const handleSaveConfig = async () => {
@@ -127,7 +167,7 @@ export default function SettingsPanel({
       const saved = await updateClientConfig(clientId, config);
       setConfig(saved);
       setIsDirty(false);
-      setCfgMsg("Semua konfigurasi klien (Ad-Hoc, Sentiment Brief, Newstrend Brief) tersimpan ke config.yaml.");
+      setCfgMsg("Semua konfigurasi klien (Custom Columns, Pivot & Chart, Sentiment Brief, Newstrend Brief) tersimpan ke config.yaml.");
     } catch (err) {
       setCfgErr(err instanceof Error ? err.message : "Gagal menyimpan konfigurasi klien.");
     } finally {
@@ -453,14 +493,14 @@ export default function SettingsPanel({
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Left: Dynamic Ad-Hoc Columns Editor */}
+        {/* Left: Dynamic Custom Columns Editor */}
         <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
           <div>
             <h2 className="text-base font-bold text-zinc-900">
-              Kolom Ad-Hoc Klien ({clientId.toUpperCase()})
+              Custom Columns — Kolom Tambahan Klien ({clientId.toUpperCase()})
             </h2>
             <p className="text-xs text-zinc-500">
-              Tambahkan kolom khusus (mis. <code>Kluster</code>, <code>Paid_Earned</code>,{" "}
+              Tambahkan kolom klasifikasi khusus klien (mis. <code>Kluster</code>, <code>Paid_Earned</code>,{" "}
               <code>Sub_Program</code>) tanpa mengedit file YAML manual.
             </p>
           </div>
@@ -468,7 +508,7 @@ export default function SettingsPanel({
           {config ? (
             <>
               <div className="space-y-2">
-                {config.adhoc_columns.map((col) => (
+                {(config.custom_columns || config.adhoc_columns || []).map((col) => (
                   <div
                     key={col.name}
                     className="flex items-start justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3"
@@ -479,7 +519,7 @@ export default function SettingsPanel({
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleRemoveAdhoc(col.name)}
+                      onClick={() => handleRemoveCustomCol(col.name)}
                       className="rounded p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -489,7 +529,7 @@ export default function SettingsPanel({
               </div>
 
               <div className="space-y-2 rounded-xl border border-dashed border-zinc-300 p-3.5">
-                <div className="text-xs font-semibold text-zinc-700">Tambah Kolom Ad-Hoc Baru</div>
+                <div className="text-xs font-semibold text-zinc-700">Tambah Custom Column Baru</div>
                 <input
                   type="text"
                   value={newColName}
@@ -506,7 +546,7 @@ export default function SettingsPanel({
                 />
                 <button
                   type="button"
-                  onClick={handleAddAdhoc}
+                  onClick={handleAddCustomCol}
                   className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -623,6 +663,188 @@ export default function SettingsPanel({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Full-Width Per-Client Pivot & Chart Configuration Card (`pivot_config`) */}
+      <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900">
+              <BarChart3 className="h-5 w-5 text-blue-600" />
+              Konfigurasi Pivot &amp; Bentuk Chart ({clientId.toUpperCase()})
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Atur tabel Pivot &amp; bentuk grafik Excel/PPTX sesuai permintaan klien (100% dihitung deterministik oleh Python dari baris <code>Keep</code>).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!config}
+            onClick={handleAddPivotItem}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Tambah Request Pivot
+          </button>
+        </div>
+
+        {config && (
+          <div className="space-y-2.5">
+            {pivotItems.map((item, idx) => {
+              const rowFieldOptions = [
+                "Sentiment",
+                "Media Type",
+                "Media Tier",
+                "Newstrends",
+                "Nama_Isu",
+                "Date",
+                "Media Name",
+                "Spokesperson",
+                "Content_Type",
+                ...(config.custom_columns || config.adhoc_columns || []).map((c) => c.name),
+              ];
+              return (
+                <div
+                  key={item.id}
+                  className={`grid grid-cols-1 gap-2.5 rounded-xl border p-3 text-xs lg:grid-cols-12 lg:items-center ${
+                    item.enabled
+                      ? "border-zinc-200 bg-zinc-50/70"
+                      : "border-zinc-200/70 bg-zinc-100/50 opacity-60"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 lg:col-span-3">
+                    <input
+                      type="checkbox"
+                      checked={item.enabled}
+                      onChange={(e) => handleUpdatePivotItem(idx, { enabled: e.target.checked })}
+                      title="Aktifkan/nonaktifkan item pivot"
+                      className="h-4 w-4 rounded text-blue-600"
+                    />
+                    <input
+                      type="text"
+                      value={item.title}
+                      onChange={(e) => handleUpdatePivotItem(idx, { title: e.target.value })}
+                      placeholder="Judul Tabel / Grafik"
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="mb-0.5 block text-[10px] text-zinc-400">Baris (Row)</label>
+                    <select
+                      value={item.row_field}
+                      onChange={(e) => handleUpdatePivotItem(idx, { row_field: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs"
+                    >
+                      {Array.from(new Set([...rowFieldOptions, item.row_field])).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="mb-0.5 block text-[10px] text-zinc-400">Kolom Cross-Tab</label>
+                    <select
+                      value={item.col_field || ""}
+                      onChange={(e) =>
+                        handleUpdatePivotItem(idx, { col_field: e.target.value || null })
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs"
+                    >
+                      <option value="">(Tidak ada / 1D)</option>
+                      <option value="Sentiment">Sentiment</option>
+                      <option value="Media Type">Media Type</option>
+                      <option value="Media Tier">Media Tier</option>
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-1">
+                    <label className="mb-0.5 block text-[10px] text-zinc-400">Metrik</label>
+                    <select
+                      value={item.metric}
+                      onChange={(e) =>
+                        handleUpdatePivotItem(idx, {
+                          metric: e.target.value as PivotItemConfigData["metric"],
+                        })
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-1.5 py-1.5 text-xs"
+                    >
+                      <option value="count">Count</option>
+                      <option value="sum_views">Views</option>
+                      <option value="sum_pr_value">PR Val</option>
+                    </select>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <label className="mb-0.5 block text-[10px] text-zinc-400">Bentuk Chart</label>
+                    <select
+                      value={item.chart_type}
+                      onChange={(e) =>
+                        handleUpdatePivotItem(idx, {
+                          chart_type: e.target.value as PivotItemConfigData["chart_type"],
+                        })
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs"
+                    >
+                      <option value="none">Tanpa Chart</option>
+                      <option value="bar">Bar (Vertikal)</option>
+                      <option value="horizontal_bar">Horizontal Bar</option>
+                      <option value="stacked_bar">Stacked Bar</option>
+                      <option value="pie">Pie</option>
+                      <option value="donut">Donut</option>
+                      <option value="line">Line</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-end gap-1.5 lg:col-span-2">
+                    <div className="flex-1">
+                      <label className="mb-0.5 block text-[10px] text-zinc-400">Target / Top N</label>
+                      <div className="flex gap-1">
+                        <select
+                          value={item.chart_target}
+                          onChange={(e) =>
+                            handleUpdatePivotItem(idx, {
+                              chart_target: e.target.value as PivotItemConfigData["chart_target"],
+                            })
+                          }
+                          className="w-full rounded-lg border border-zinc-300 bg-white px-1.5 py-1.5 text-[11px]"
+                        >
+                          <option value="both">Excel+PPT</option>
+                          <option value="excel">Excel</option>
+                          <option value="pptx">PPTX</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={item.top_n ?? ""}
+                          onChange={(e) =>
+                            handleUpdatePivotItem(idx, {
+                              top_n: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                          placeholder="All"
+                          title="Top N baris (kosong = semua)"
+                          className="w-12 rounded-lg border border-zinc-300 bg-white px-1.5 py-1.5 text-center text-[11px]"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePivotItem(idx)}
+                      title="Hapus item pivot"
+                      className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Full-Width Persistent Takedown Registry Card */}

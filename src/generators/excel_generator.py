@@ -1,12 +1,12 @@
 """Output 1 — Cleaned Excel & Dynamic Formula Pivot Generator (FR-05.1, SAD.md Section 7D).
 
-Supports:
-1. New workbook generation via `xlsxwriter`:
-   - `News_Clean` (with Excel Table, freeze panes, auto-width, clickable URLs, Conditional Formatting, Column Picker)
-   - `Takeout_Spam` (with `Alasan_Spam` for analyst QC)
-   - `Statements` (filtered to kept `ID`s)
-   - `Pivot` (live `COUNTIF`, `COUNTIFS`, `SUM` formulas referencing `News_Clean` + Native Excel Chart, 0 `#REF!`)
-2. Existing client template injection via `openpyxl` when `template_path` is provided.
+Key guarantees:
+1. Unified `News` sheet containing BOTH `Keep` and `Takeout` rows (no separate `Takeout_Spam` sheet),
+   with `Status_Takeout`, `Alasan_Spam`, AutoFilter on header, and soft-gray row highlighting for `Takeout`.
+2. `Statements` sheet strictly deduplicated (0 duplicate `Report id` & normalized `Name`).
+3. Dynamic `Pivot` sheet driven by per-client `config.pivot_config`, where EVERY formula (`COUNTIFS` / `SUMIFS`)
+   strictly filters `News!$Status_Takeout = "Keep"` and inserts native Excel charts matching `chart_type` & `chart_target`.
+4. Existing client `.xlsx` template injection via `openpyxl` when `template_path` is provided.
 """
 
 from __future__ import annotations
@@ -18,9 +18,11 @@ import openpyxl
 import pandas as pd
 import xlsxwriter
 
+from src.cleaning.ingestion import deduplicate_statements_df
 from src.config_loader import ClientConfig
+from src.pivot.engine import compute_configured_pivots
 
-DEFAULT_CLEAN_COLUMN_ORDER = [
+DEFAULT_NEWS_COLUMN_ORDER = [
     "ID",
     "Date",
     "Time",
@@ -31,6 +33,8 @@ DEFAULT_CLEAN_COLUMN_ORDER = [
     "Media Tier",
     "Oplah/Daily Visitor",
     "Page/URL",
+    "Status_Takeout",
+    "Alasan_Spam",
     "Sentiment",
     "Newstrends",
     "Nama_Isu",
@@ -41,19 +45,6 @@ DEFAULT_CLEAN_COLUMN_ORDER = [
     "Flag_Near_Dup",
     "Status_Req_Upload",
     "Content",
-]
-
-DEFAULT_TAKEOUT_COLUMNS = [
-    "ID",
-    "Date",
-    "Time",
-    "Title",
-    "Media Name",
-    "Media Type",
-    "Media Type Detail",
-    "Page/URL",
-    "Status_Takeout",
-    "Alasan_Spam",
 ]
 
 
@@ -67,27 +58,32 @@ def _col_letter(col_idx: int) -> str:
     return result
 
 
-def _resolve_clean_columns(
-    clean_df: pd.DataFrame,
+def _resolve_news_columns(
+    news_df: pd.DataFrame,
     config: ClientConfig,
     selected_columns: list[str] | None = None,
 ) -> list[str]:
     if selected_columns:
-        return [c for c in selected_columns if c in clean_df.columns]
+        cols = [c for c in selected_columns if c in news_df.columns]
+        # Always retain Status_Takeout & Alasan_Spam so analysts can filter Keep vs Takeout & Pivot formulas work
+        for mandatory in ("Status_Takeout", "Alasan_Spam"):
+            if mandatory in news_df.columns and mandatory not in cols:
+                cols.append(mandatory)
+        return cols
 
     ordered: list[str] = []
     custom_tier_col = config.media_and_spokesperson.custom_tier.excel_column_name
-    adhoc_names = [c.name for c in config.adhoc_columns]
+    custom_col_names = [c.name for c in config.custom_columns]
 
-    for col in DEFAULT_CLEAN_COLUMN_ORDER:
-        if col in clean_df.columns and col not in ordered:
+    for col in DEFAULT_NEWS_COLUMN_ORDER:
+        if col in news_df.columns and col not in ordered:
             ordered.append(col)
-        if col == "Media Tier" and custom_tier_col in clean_df.columns and custom_tier_col not in ordered:
+        if col == "Media Tier" and custom_tier_col in news_df.columns and custom_tier_col not in ordered:
             ordered.append(custom_tier_col)
         if col == "Jabatan":
-            for ac in adhoc_names:
-                if ac in clean_df.columns and ac not in ordered:
-                    ordered.append(ac)
+            for cc in custom_col_names:
+                if cc in news_df.columns and cc not in ordered:
+                    ordered.append(cc)
 
     return ordered
 
@@ -99,13 +95,15 @@ def _write_dataframe_sheet(
     columns: list[str],
     header_fmt: Any,
     text_fmt: Any,
+    takeout_text_fmt: Any,
     url_fmt: Any,
+    takeout_url_fmt: Any,
     yellow_fmt: Any,
     green_fmt: Any,
     red_fmt: Any,
     gray_fmt: Any,
 ) -> dict[str, str]:
-    """Write a formatted table sheet and return `{column_name: excel_col_letter}`."""
+    """Write a formatted table sheet (with soft-gray row styling for Takeout rows) and return `{col: letter}`."""
     ws = workbook.add_worksheet(sheet_name)
     ws.freeze_panes(1, 0)
 
@@ -118,23 +116,27 @@ def _write_dataframe_sheet(
     n_rows = len(df)
 
     for r_idx, (_, row) in enumerate(df.iterrows(), start=1):
+        is_takeout = str(row.get("Status_Takeout", "Keep")) != "Keep"
+        row_text_fmt = takeout_text_fmt if is_takeout else text_fmt
+        row_url_fmt = takeout_url_fmt if is_takeout else url_fmt
+
         for c_idx, col_name in enumerate(columns):
             val = row.get(col_name, "")
             if pd.isna(val):
                 val = ""
 
             if col_name == "Page/URL" and isinstance(val, str) and val.startswith(("http://", "https://")):
-                ws.write_url(r_idx, c_idx, val, url_fmt, string=val)
+                ws.write_url(r_idx, c_idx, val, row_url_fmt, string=val)
                 max_widths[c_idx] = min(max(max_widths[c_idx], 36), 48)
             elif col_name == "Oplah/Daily Visitor":
                 try:
                     num_val = int(float(val)) if val != "" else 0
-                    ws.write_number(r_idx, c_idx, num_val, text_fmt)
+                    ws.write_number(r_idx, c_idx, num_val, row_text_fmt)
                 except (ValueError, TypeError):
-                    ws.write_string(r_idx, c_idx, str(val), text_fmt)
+                    ws.write_string(r_idx, c_idx, str(val), row_text_fmt)
             else:
                 s_val = str(val)
-                ws.write_string(r_idx, c_idx, s_val, text_fmt)
+                ws.write_string(r_idx, c_idx, s_val, row_text_fmt)
                 cap = 50 if col_name in {"Title", "Newstrends", "Content"} else 32
                 max_widths[c_idx] = min(max(max_widths[c_idx], len(s_val) + 2), cap)
 
@@ -144,7 +146,6 @@ def _write_dataframe_sheet(
     if n_rows > 0 and columns:
         ws.autofilter(0, 0, n_rows, len(columns) - 1)
 
-        # Conditional Formatting: Flag_Cutoff_00 (Yellow)
         if "Flag_Cutoff_00" in col_letters:
             c_idx = columns.index("Flag_Cutoff_00")
             ws.conditional_format(
@@ -152,7 +153,6 @@ def _write_dataframe_sheet(
                 {"type": "cell", "criteria": "==", "value": '"CEK_CUTOFF_00:00"', "format": yellow_fmt},
             )
 
-        # Conditional Formatting: Sentiment (Green / Red / Gray)
         if "Sentiment" in col_letters:
             c_idx = columns.index("Sentiment")
             ws.conditional_format(
@@ -171,12 +171,83 @@ def _write_dataframe_sheet(
     return col_letters
 
 
+def _add_excel_chart_for_pivot(
+    workbook: xlsxwriter.Workbook,
+    ws: Any,
+    pivot_item: dict[str, Any],
+    data_start_row: int,
+    data_end_row: int,
+    anchor_row: int,
+) -> None:
+    """Create and insert a native Excel chart on the `Pivot` sheet matching `pivot_item['chart_type']`."""
+    chart_type = str(pivot_item.get("chart_type") or "none")
+    chart_target = str(pivot_item.get("chart_target") or "both")
+    if chart_type == "none" or chart_target not in {"excel", "both"}:
+        return
+    if data_end_row < data_start_row:
+        return
+
+    col_labels: list[str] = pivot_item.get("col_labels") or []
+    is_crosstab = len(col_labels) > 0
+
+    chart_spec_map: dict[str, dict[str, Any]] = {
+        "bar": {"type": "column"},
+        "horizontal_bar": {"type": "bar"},
+        "stacked_bar": {"type": "column", "subtype": "stacked"} if is_crosstab else {"type": "column"},
+        "pie": {"type": "pie"},
+        "donut": {"type": "doughnut"},
+        "line": {"type": "line"},
+    }
+    spec = chart_spec_map.get(chart_type, {"type": "column"})
+    chart = workbook.add_chart(spec)
+
+    sentiment_colors = {
+        "positive": "#2E7D32",
+        "neutral": "#757575",
+        "negative": "#C62828",
+    }
+
+    if is_crosstab and chart_type not in {"pie", "donut"}:
+        for idx, c_lbl in enumerate(col_labels, start=1):
+            series_cfg: dict[str, Any] = {
+                "name": ["Pivot", data_start_row - 1, idx],
+                "categories": ["Pivot", data_start_row, 0, data_end_row, 0],
+                "values": ["Pivot", data_start_row, idx, data_end_row, idx],
+            }
+            color = sentiment_colors.get(c_lbl.lower())
+            if color:
+                if chart_type == "line":
+                    series_cfg["line"] = {"color": color, "width": 2.25}
+                else:
+                    series_cfg["fill"] = {"color": color}
+            chart.add_series(series_cfg)
+    else:
+        val_col = len(col_labels) + 1 if is_crosstab else 1
+        series_cfg = {
+            "name": str(pivot_item.get("title", "Jumlah")),
+            "categories": ["Pivot", data_start_row, 0, data_end_row, 0],
+            "values": ["Pivot", data_start_row, val_col, data_end_row, val_col],
+            "data_labels": {"value": True, "percentage": chart_type in {"pie", "donut"}},
+        }
+        if chart_type in {"pie", "donut"} and str(pivot_item.get("row_field")) == "Sentiment":
+            series_cfg["points"] = [
+                {"fill": {"color": "#2E7D32"}},
+                {"fill": {"color": "#757575"}},
+                {"fill": {"color": "#C62828"}},
+            ]
+        chart.add_series(series_cfg)
+        if chart_type not in {"pie", "donut"}:
+            chart.set_legend({"none": True})
+
+    chart.set_title({"name": str(pivot_item.get("title", "Chart"))})
+    ws.insert_chart(f"H{anchor_row + 1}", chart, {"x_scale": 1.15, "y_scale": 1.1})
+
+
 def _write_dynamic_pivot_sheet(
     workbook: xlsxwriter.Workbook,
-    clean_count: int,
-    clean_col_letters: dict[str, str],
-    report_payload: dict[str, Any],
-    config: ClientConfig,
+    total_news_rows: int,
+    news_col_letters: dict[str, str],
+    configured_pivots: list[dict[str, Any]],
     section_fmt: Any,
     header_fmt: Any,
     cell_fmt: Any,
@@ -185,392 +256,220 @@ def _write_dynamic_pivot_sheet(
     total_fmt: Any,
     total_pct_fmt: Any,
 ) -> None:
-    """Build `Pivot` sheet with 8 dynamic-formula tables (`COUNTIF`, `COUNTIFS`, `COUNTBLANK`, `SUM`, `IFERROR`) & 6 Native Excel Charts."""
+    """Build `Pivot` sheet dynamically from `configured_pivots`.
+
+    Every formula strictly filters `News!$Status_Takeout = "Keep"` via `COUNTIFS` / `SUMIFS`
+    so Takeout rows present in sheet `News` NEVER contaminate Pivot counts or charts.
+    """
     ws = workbook.add_worksheet("Pivot")
     ws.set_column(0, 0, 42)
-    ws.set_column(1, 1, 28)
-    ws.set_column(2, 5, 14)
+    ws.set_column(1, 5, 16)
 
-    last_row = max(2, clean_count + 1)
+    last_row = max(2, total_news_rows + 1)
 
-    def _rng(col_name: str) -> str | None:
-        letter = clean_col_letters.get(col_name)
+    def _rng(col_name: str | None) -> str | None:
+        if not col_name:
+            return None
+        letter = news_col_letters.get(col_name)
         if not letter:
             return None
-        return f"News_Clean!${letter}$2:${letter}${last_row}"
+        return f"News!${letter}$2:${letter}${last_row}"
 
-    sent_rng = _rng("Sentiment")
-    media_type_rng = _rng("Media Type")
-    media_name_rng = _rng("Media Name")
-    date_rng = _rng("Date")
-    custom_tier_name = config.media_and_spokesperson.custom_tier.excel_column_name
-    tier_rng = _rng(custom_tier_name) or _rng("Media Tier")
-    nt_rng = _rng("Newstrends")
-    isu_rng = _rng("Nama_Isu")
-    ctype_rng = _rng("Content_Type")
-    spk_rng = _rng("Spokesperson")
-    jab_rng = _rng("Jabatan")
+    status_rng = _rng("Status_Takeout")
+    views_rng = _rng("Oplah/Daily Visitor")
+    pr_rng = _rng("PR Value") or _rng("pr_value") or _rng("Media Value")
+
+    def _metric_formula(
+        metric: str,
+        row_rng: str | None,
+        row_cell_ref: str,
+        col_rng: str | None = None,
+        col_val: str | None = None,
+    ) -> str | None:
+        if not status_rng or not row_rng or total_news_rows == 0:
+            return None
+        criteria: list[str] = [status_rng, '"Keep"', row_rng, row_cell_ref]
+        if col_rng and col_val is not None:
+            criteria.extend([col_rng, f'"{col_val}"'])
+
+        if metric == "sum_views" and views_rng:
+            return f"=SUMIFS({views_rng}, {', '.join(criteria)})"
+        if metric == "sum_pr_value" and pr_rng:
+            return f"=SUMIFS({pr_rng}, {', '.join(criteria)})"
+        return f"=COUNTIFS({', '.join(criteria)})"
 
     row = 0
+    chart_anchor_row = 1
 
-    # --- Section 1: Ringkasan Sentimen (+ Persentase %) ---
-    ws.write(row, 0, "1. Ringkasan Sentimen", section_fmt)
-    row += 1
-    for c_i, h in enumerate(["Sentiment", "Jumlah Berita", "Persentase"]):
-        ws.write(row, c_i, h, header_fmt)
-    sent_start_row = row + 1
-    sentiments = ["positive", "neutral", "negative"]
-    sent_total = sum(int(report_payload["sentiment_summary"].get(s, 0)) for s in sentiments)
-    sent_total_excel_row = sent_start_row + len(sentiments) + 1
-    for s in sentiments:
+    for sec_idx, item in enumerate(configured_pivots, start=1):
+        title = f"{sec_idx}. {item['title']}"
+        ws.write(row, 0, title, section_fmt)
         row += 1
-        r_excel = row + 1
-        val = int(report_payload["sentiment_summary"].get(s, 0))
-        pct_val = (val / sent_total) if sent_total > 0 else 0.0
-        ws.write_string(row, 0, s, cell_fmt)
-        if sent_rng and clean_count > 0:
-            ws.write_formula(row, 1, f'=COUNTIF({sent_rng}, A{r_excel})', num_fmt, val)
+
+        row_col_name = item.get("resolved_row_col") or item.get("row_field")
+        col_field_name = item.get("col_field")
+        metric = str(item.get("metric") or "count")
+        include_pct = bool(item.get("include_percentage", True))
+        col_labels: list[str] = item.get("col_labels") or []
+        pivot_rows: list[dict[str, Any]] = item.get("rows") or []
+
+        row_rng = _rng(row_col_name)
+        col_rng = _rng(col_field_name) if col_field_name else None
+
+        metric_label = {
+            "count": "Jumlah Berita",
+            "sum_views": "Total Views",
+            "sum_pr_value": "Total PR Value",
+        }.get(metric, "Jumlah")
+
+        if col_labels:
+            headers = [str(row_col_name), *[c.capitalize() for c in col_labels], "Total"]
+            if include_pct:
+                headers.append("Persentase")
         else:
-            ws.write_number(row, 1, val, num_fmt)
-        ws.write_formula(row, 2, f"=IFERROR(B{r_excel}/$B${sent_total_excel_row}, 0)", pct_fmt, pct_val)
-    sent_end_row = row
-    row += 1
-    ws.write_string(row, 0, "Total", total_fmt)
-    ws.write_formula(row, 1, f"=SUM(B{sent_start_row + 1}:B{sent_end_row + 1})", total_fmt, sent_total)
-    ws.write_formula(row, 2, f"=SUM(C{sent_start_row + 1}:C{sent_end_row + 1})", total_pct_fmt, 1.0 if sent_total > 0 else 0.0)
+            headers = [str(row_col_name), metric_label]
+            if include_pct:
+                headers.append("Persentase")
 
-    # Chart 1: Column Chart — Distribusi Sentimen
-    chart1 = workbook.add_chart({"type": "column"})
-    chart1.add_series(
-        {
-            "name": "Jumlah Berita",
-            "categories": ["Pivot", sent_start_row, 0, sent_end_row, 0],
-            "values": ["Pivot", sent_start_row, 1, sent_end_row, 1],
-            "data_labels": {"value": True},
-        }
-    )
-    chart1.set_title({"name": f"1. Distribusi Sentimen — {config.client_name}"})
-    chart1.set_legend({"none": True})
-    ws.insert_chart("H2", chart1, {"x_scale": 1.15, "y_scale": 1.0})
+        for c_i, h in enumerate(headers):
+            ws.write(row, c_i, h, header_fmt)
+        data_start = row + 1
+        grand_total = int(item.get("grand_total") or 0)
 
-    # --- Section 2: Sentimen Khusus Tier 1 (+ Persentase %) ---
-    row += 2
-    tier_title = custom_tier_name if config.media_and_spokesperson.custom_tier.enabled else "Media Tier"
-    ws.write(row, 0, f"2. Sentimen Khusus {tier_title} = Tier 1", section_fmt)
-    row += 1
-    for c_i, h in enumerate(["Sentiment (Tier 1)", "Jumlah Berita", "Persentase"]):
-        ws.write(row, c_i, h, header_fmt)
-    t1_start_row = row + 1
-    t1_summary = report_payload.get("tier1_sentiment_summary") or {}
-    t1_total = sum(int(t1_summary.get(s, 0)) for s in sentiments)
-    t1_total_excel_row = t1_start_row + len(sentiments) + 1
-    for s in sentiments:
-        row += 1
-        r_excel = row + 1
-        val = int(t1_summary.get(s, 0))
-        pct_val = (val / t1_total) if t1_total > 0 else 0.0
-        ws.write_string(row, 0, s, cell_fmt)
-        if tier_rng and sent_rng and clean_count > 0:
-            ws.write_formula(row, 1, f'=COUNTIFS({tier_rng}, "Tier 1", {sent_rng}, A{r_excel})', num_fmt, val)
-        else:
-            ws.write_number(row, 1, val, num_fmt)
-        ws.write_formula(row, 2, f"=IFERROR(B{r_excel}/$B${t1_total_excel_row}, 0)", pct_fmt, pct_val)
-    t1_end_row = row
-    row += 1
-    ws.write_string(row, 0, "Total Tier 1", total_fmt)
-    ws.write_formula(row, 1, f"=SUM(B{t1_start_row + 1}:B{t1_end_row + 1})", total_fmt, t1_total)
-    ws.write_formula(row, 2, f"=SUM(C{t1_start_row + 1}:C{t1_end_row + 1})", total_pct_fmt, 1.0 if t1_total > 0 else 0.0)
+        for p_row in pivot_rows:
+            row += 1
+            r_excel = row + 1
+            label = str(p_row.get("label", ""))
+            ws.write_string(row, 0, label, cell_fmt)
 
-    # Chart 2: Pie Chart — Sentimen Tier 1
-    chart2 = workbook.add_chart({"type": "pie"})
-    chart2.add_series(
-        {
-            "name": "Sentimen Tier 1",
-            "categories": ["Pivot", t1_start_row, 0, t1_end_row, 0],
-            "values": ["Pivot", t1_start_row, 1, t1_end_row, 1],
-            "data_labels": {"percentage": True, "value": True},
-        }
-    )
-    chart2.set_title({"name": f"2. Sentimen Khusus {tier_title} (Tier 1)"})
-    ws.insert_chart("H18", chart2, {"x_scale": 1.15, "y_scale": 1.0})
-
-    # --- Section 3: Pivot Tipe Media ---
-    row += 2
-    ws.write(row, 0, "3. Pivot Tipe Media", section_fmt)
-    row += 1
-    ws.write(row, 0, "Media Type", header_fmt)
-    ws.write(row, 1, "Jumlah Berita", header_fmt)
-    mt_start = row + 1
-    media_types = list(report_payload["media_breakdown"]["by_type"].keys()) or ["online"]
-    mt_total = 0
-    for mt in media_types:
-        row += 1
-        val = int(report_payload["media_breakdown"]["by_type"].get(mt, 0))
-        mt_total += val
-        ws.write_string(row, 0, mt, cell_fmt)
-        if media_type_rng and clean_count > 0:
-            ws.write_formula(row, 1, f'=COUNTIF({media_type_rng}, A{row + 1})', num_fmt, val)
-        else:
-            ws.write_number(row, 1, val, num_fmt)
-    mt_end = row
-    row += 1
-    ws.write_string(row, 0, "Total", total_fmt)
-    ws.write_formula(row, 1, f"=SUM(B{mt_start + 1}:B{mt_end + 1})", total_fmt, mt_total)
-
-    # Chart 3: Doughnut Chart — Tipe Media
-    chart3 = workbook.add_chart({"type": "doughnut"})
-    chart3.add_series(
-        {
-            "name": "Tipe Media",
-            "categories": ["Pivot", mt_start, 0, mt_end, 0],
-            "values": ["Pivot", mt_start, 1, mt_end, 1],
-            "data_labels": {"percentage": True, "value": True},
-        }
-    )
-    chart3.set_title({"name": "3. Distribusi Tipe Media"})
-    ws.insert_chart("H34", chart3, {"x_scale": 1.15, "y_scale": 1.0})
-
-    # --- Section 4: Pivot Custom Media Tier ---
-    row += 2
-    ws.write(row, 0, f"4. Pivot {tier_title}", section_fmt)
-    row += 1
-    ws.write(row, 0, tier_title, header_fmt)
-    ws.write(row, 1, "Jumlah Berita", header_fmt)
-    t_start = row + 1
-    tiers = list(report_payload["media_breakdown"]["by_custom_tier"].keys()) or ["Tier 1", "Tier 2", "Tier 3"]
-    t_total = 0
-    for t_label in tiers:
-        row += 1
-        val = int(report_payload["media_breakdown"]["by_custom_tier"].get(t_label, 0))
-        t_total += val
-        ws.write_string(row, 0, t_label, cell_fmt)
-        if tier_rng and clean_count > 0:
-            if t_label == "Unassigned":
-                ws.write_formula(row, 1, f'=COUNTBLANK({tier_rng})', num_fmt, val)
+            if col_labels:
+                vals: list[int] = p_row.get("values") or [0] * len(col_labels)
+                for c_idx, (c_lbl, v) in enumerate(zip(col_labels, vals), start=1):
+                    formula = (
+                        None
+                        if label == "Unassigned"
+                        else _metric_formula(metric, row_rng, f"A{r_excel}", col_rng, c_lbl)
+                    )
+                    if formula:
+                        ws.write_formula(row, c_idx, formula, num_fmt, int(v))
+                    else:
+                        ws.write_number(row, c_idx, int(v), num_fmt)
+                total_col_idx = len(col_labels) + 1
+                first_val_letter = _col_letter(1)
+                last_val_letter = _col_letter(len(col_labels))
+                row_tot = int(p_row.get("total", sum(vals)))
+                ws.write_formula(
+                    row,
+                    total_col_idx,
+                    f"=SUM({first_val_letter}{r_excel}:{last_val_letter}{r_excel})",
+                    num_fmt,
+                    row_tot,
+                )
+                if include_pct:
+                    tot_letter = _col_letter(total_col_idx)
+                    total_row_excel = data_start + len(pivot_rows) + 1
+                    pct_val = (row_tot / grand_total) if grand_total > 0 else 0.0
+                    ws.write_formula(
+                        row,
+                        total_col_idx + 1,
+                        f"=IFERROR({tot_letter}{r_excel}/{tot_letter}${total_row_excel},0)",
+                        pct_fmt,
+                        pct_val,
+                    )
             else:
-                ws.write_formula(row, 1, f'=COUNTIF({tier_rng}, A{row + 1})', num_fmt, val)
-        else:
-            ws.write_number(row, 1, val, num_fmt)
-    t_end = row
-    row += 1
-    ws.write_string(row, 0, "Total", total_fmt)
-    ws.write_formula(row, 1, f"=SUM(B{t_start + 1}:B{t_end + 1})", total_fmt, t_total)
+                v_int = int(p_row.get("value", p_row.get("total", 0)))
+                formula = (
+                    None
+                    if label == "Unassigned"
+                    else _metric_formula(metric, row_rng, f"A{r_excel}")
+                )
+                if formula:
+                    ws.write_formula(row, 1, formula, num_fmt, v_int)
+                else:
+                    ws.write_number(row, 1, v_int, num_fmt)
 
-    # Chart 4: Column Chart — Custom Media Tier
-    chart4 = workbook.add_chart({"type": "column"})
-    chart4.add_series(
-        {
-            "name": tier_title,
-            "categories": ["Pivot", t_start, 0, t_end, 0],
-            "values": ["Pivot", t_start, 1, t_end, 1],
-            "data_labels": {"value": True},
-        }
-    )
-    chart4.set_title({"name": f"4. Distribusi {tier_title}"})
-    chart4.set_legend({"none": True})
-    ws.insert_chart("H50", chart4, {"x_scale": 1.15, "y_scale": 1.0})
+                if include_pct:
+                    total_row_excel = data_start + len(pivot_rows) + 1
+                    pct_val = (v_int / grand_total) if grand_total > 0 else 0.0
+                    ws.write_formula(
+                        row,
+                        2,
+                        f"=IFERROR(B{r_excel}/B${total_row_excel},0)",
+                        pct_fmt,
+                        pct_val,
+                    )
 
-    # --- Section 5: Pivot Timeline Harian vs Sentimen ---
-    row += 2
-    ws.write(row, 0, "5. Pivot Timeline Pemberitaan Harian", section_fmt)
-    row += 1
-    for c_i, h in enumerate(["Tanggal", "Positive", "Neutral", "Negative", "Total"]):
-        ws.write(row, c_i, h, header_fmt)
-    tl_start = row + 1
-    timeline_rows = report_payload["pivots"].get("timeline_daily") or []
-    tl_pos_s = tl_neu_s = tl_neg_s = 0
-    for item in timeline_rows:
-        row += 1
-        r_excel = row + 1
-        p_v = int(item.get("pos", 0))
-        u_v = int(item.get("neu", 0))
-        n_v = int(item.get("neg", 0))
-        tot_v = int(item.get("total", p_v + u_v + n_v))
-        tl_pos_s += p_v
-        tl_neu_s += u_v
-        tl_neg_s += n_v
-        ws.write_string(row, 0, str(item["date"]), cell_fmt)
-        if date_rng and sent_rng and clean_count > 0:
-            ws.write_formula(row, 1, f'=COUNTIFS({date_rng}, A{r_excel}, {sent_rng}, "positive")', num_fmt, p_v)
-            ws.write_formula(row, 2, f'=COUNTIFS({date_rng}, A{r_excel}, {sent_rng}, "neutral")', num_fmt, u_v)
-            ws.write_formula(row, 3, f'=COUNTIFS({date_rng}, A{r_excel}, {sent_rng}, "negative")', num_fmt, n_v)
-        else:
-            ws.write_number(row, 1, p_v, num_fmt)
-            ws.write_number(row, 2, u_v, num_fmt)
-            ws.write_number(row, 3, n_v, num_fmt)
-        ws.write_formula(row, 4, f"=SUM(B{r_excel}:D{r_excel})", num_fmt, tot_v)
-    if timeline_rows:
-        tl_end = row
-        row += 1
-        ws.write_string(row, 0, "Total", total_fmt)
-        for c_i, col_l, c_sum in [
-            (1, "B", tl_pos_s),
-            (2, "C", tl_neu_s),
-            (3, "D", tl_neg_s),
-            (4, "E", tl_pos_s + tl_neu_s + tl_neg_s),
-        ]:
-            ws.write_formula(row, c_i, f"=SUM({col_l}{tl_start + 1}:{col_l}{tl_end + 1})", total_fmt, c_sum)
+        data_end = row
+        if pivot_rows:
+            row += 1
+            ws.write_string(row, 0, "Total", total_fmt)
+            if col_labels:
+                for c_idx in range(1, len(col_labels) + 2):
+                    ltr = _col_letter(c_idx)
+                    if c_idx <= len(col_labels):
+                        col_sum = sum(int((pr.get("values") or [0] * len(col_labels))[c_idx - 1]) for pr in pivot_rows)
+                    else:
+                        col_sum = sum(int(pr.get("total", 0)) for pr in pivot_rows)
+                    ws.write_formula(
+                        row,
+                        c_idx,
+                        f"=SUM({ltr}{data_start + 1}:{ltr}{data_end + 1})",
+                        total_fmt,
+                        col_sum,
+                    )
+                if include_pct:
+                    ws.write_number(row, len(col_labels) + 2, 1.0 if grand_total > 0 else 0.0, total_pct_fmt)
+            else:
+                sum_shown = sum(int(pr.get("value", pr.get("total", 0))) for pr in pivot_rows)
+                ws.write_formula(
+                    row,
+                    1,
+                    f"=SUM(B{data_start + 1}:B{data_end + 1})",
+                    total_fmt,
+                    sum_shown,
+                )
+                if include_pct:
+                    ws.write_number(row, 2, 1.0 if grand_total > 0 else 0.0, total_pct_fmt)
 
-        # Chart 5: Line Chart — Tren Pemberitaan Harian
-        chart5 = workbook.add_chart({"type": "line"})
-        chart5.add_series(
-            {
-                "name": "Total Berita",
-                "categories": ["Pivot", tl_start, 0, tl_end, 0],
-                "values": ["Pivot", tl_start, 4, tl_end, 4],
-                "data_labels": {"value": True},
-                "marker": {"type": "circle", "size": 6},
-            }
-        )
-        chart5.set_title({"name": "5. Tren Pemberitaan Harian"})
-        ws.insert_chart("H66", chart5, {"x_scale": 1.15, "y_scale": 1.0})
+            # Insert Native Excel Chart if enabled for Excel
+            if item.get("chart_type") != "none" and item.get("chart_target") in {"excel", "both"}:
+                _add_excel_chart_for_pivot(
+                    workbook=workbook,
+                    ws=ws,
+                    pivot_item=item,
+                    data_start_row=data_start,
+                    data_end_row=data_end,
+                    anchor_row=chart_anchor_row,
+                )
+                chart_anchor_row += 16
 
-    # --- Section 6: Pivot Newstrends & Nama_Isu vs Sentimen ---
-    row += 2
-    ws.write(row, 0, "6. Pivot Newstrends & Nama Isu vs Sentimen", section_fmt)
-    row += 1
-    for c_i, h in enumerate(["Newstrends", "Nama_Isu", "Positive", "Neutral", "Negative", "Total"]):
-        ws.write(row, c_i, h, header_fmt)
-    nt_start = row + 1
-    top_nt = report_payload["pivots"]["top_newstrends"]
-    nt_pos_sum = nt_neu_sum = nt_neg_sum = 0
-    for item in top_nt:
-        row += 1
-        r_excel = row + 1
-        pos_v = int(item["pos"])
-        neu_v = int(item["neu"])
-        neg_v = int(item["neg"])
-        tot_v = pos_v + neu_v + neg_v
-        nt_pos_sum += pos_v
-        nt_neu_sum += neu_v
-        nt_neg_sum += neg_v
-        ws.write_string(row, 0, item["newstrend"], cell_fmt)
-        ws.write_string(row, 1, item["nama_isu"], cell_fmt)
-        if nt_rng and isu_rng and sent_rng and clean_count > 0:
-            ws.write_formula(row, 2, f'=COUNTIFS({nt_rng}, A{r_excel}, {isu_rng}, B{r_excel}, {sent_rng}, "positive")', num_fmt, pos_v)
-            ws.write_formula(row, 3, f'=COUNTIFS({nt_rng}, A{r_excel}, {isu_rng}, B{r_excel}, {sent_rng}, "neutral")', num_fmt, neu_v)
-            ws.write_formula(row, 4, f'=COUNTIFS({nt_rng}, A{r_excel}, {isu_rng}, B{r_excel}, {sent_rng}, "negative")', num_fmt, neg_v)
-        else:
-            ws.write_number(row, 2, pos_v, num_fmt)
-            ws.write_number(row, 3, neu_v, num_fmt)
-            ws.write_number(row, 4, neg_v, num_fmt)
-        ws.write_formula(row, 5, f"=SUM(C{r_excel}:E{r_excel})", num_fmt, tot_v)
-    if top_nt:
-        nt_end = row
-        row += 1
-        ws.write_string(row, 0, "Total", total_fmt)
-        ws.write_string(row, 1, "", total_fmt)
-        for c_i, col_l, cached_sum in [
-            (2, "C", nt_pos_sum),
-            (3, "D", nt_neu_sum),
-            (4, "E", nt_neg_sum),
-            (5, "F", nt_pos_sum + nt_neu_sum + nt_neg_sum),
-        ]:
-            ws.write_formula(row, c_i, f"=SUM({col_l}{nt_start + 1}:{col_l}{nt_end + 1})", total_fmt, cached_sum)
-
-    # --- Section 7: Pivot Spokesperson & Jabatan (Khusus Berita Rilis) ---
-    row += 2
-    ws.write(row, 0, "7. Pivot Spokesperson & Jabatan (Khusus Berita Rilis)", section_fmt)
-    row += 1
-    for c_i, h in enumerate(["Spokesperson", "Jabatan", "Jumlah Rilis"]):
-        ws.write(row, c_i, h, header_fmt)
-    spk_start = row + 1
-    spk_rows = report_payload["pivots"]["spokesperson_rilis"]
-    spk_total = 0
-    for item in spk_rows:
-        row += 1
-        r_excel = row + 1
-        cnt_v = int(item["count"])
-        spk_total += cnt_v
-        ws.write_string(row, 0, str(item["spokesperson"]), cell_fmt)
-        ws.write_string(row, 1, str(item["jabatan"]), cell_fmt)
-        if ctype_rng and spk_rng and jab_rng and clean_count > 0:
-            ws.write_formula(
-                row,
-                2,
-                f'=COUNTIFS({ctype_rng}, "Rilis", {spk_rng}, A{r_excel}, {jab_rng}, B{r_excel})',
-                num_fmt,
-                cnt_v,
-            )
-        else:
-            ws.write_number(row, 2, cnt_v, num_fmt)
-    if spk_rows:
-        spk_end = row
-        row += 1
-        ws.write_string(row, 0, "Total Rilis", total_fmt)
-        ws.write_string(row, 1, "", total_fmt)
-        ws.write_formula(row, 2, f"=SUM(C{spk_start + 1}:C{spk_end + 1})", total_fmt, spk_total)
-
-    # --- Section 8: Pivot Top Media Name ---
-    row += 2
-    ws.write(row, 0, "8. Pivot Top Media (Media Name)", section_fmt)
-    row += 1
-    ws.write(row, 0, "Media Name", header_fmt)
-    ws.write(row, 1, "Jumlah Berita", header_fmt)
-    tm_start = row + 1
-    top_media_rows = (report_payload["pivots"].get("top_media") or [])[:30]
-    tm_total = 0
-    for item in top_media_rows:
-        row += 1
-        r_excel = row + 1
-        cnt_v = int(item["count"])
-        tm_total += cnt_v
-        ws.write_string(row, 0, str(item["media_name"]), cell_fmt)
-        if media_name_rng and clean_count > 0:
-            ws.write_formula(row, 1, f'=COUNTIF({media_name_rng}, A{r_excel})', num_fmt, cnt_v)
-        else:
-            ws.write_number(row, 1, cnt_v, num_fmt)
-    if top_media_rows:
-        tm_end = row
-        row += 1
-        ws.write_string(row, 0, "Total Top Media", total_fmt)
-        ws.write_formula(row, 1, f"=SUM(B{tm_start + 1}:B{tm_end + 1})", total_fmt, tm_total)
-
-        # Chart 6: Horizontal Bar Chart — Top 10 Media
-        top10_end = min(tm_end, tm_start + 9)
-        chart6 = workbook.add_chart({"type": "bar"})
-        chart6.add_series(
-            {
-                "name": "Jumlah Berita",
-                "categories": ["Pivot", tm_start, 0, top10_end, 0],
-                "values": ["Pivot", tm_start, 1, top10_end, 1],
-                "data_labels": {"value": True},
-            }
-        )
-        chart6.set_title({"name": "6. Top 10 Media Teraktif"})
-        chart6.set_legend({"none": True})
-        ws.insert_chart("H82", chart6, {"x_scale": 1.15, "y_scale": 1.15})
+        row += 2
 
 
 def _inject_into_excel_template(
     template_path: Path,
     output_path: Path,
-    clean_df: pd.DataFrame,
-    takeout_df: pd.DataFrame,
-    clean_columns: list[str],
-    takeout_columns: list[str],
+    combined_news_df: pd.DataFrame,
+    news_columns: list[str],
 ) -> Path:
-    """Inject cleaned & takeout rows into an existing client `.xlsx` template via `openpyxl`."""
+    """Inject unified `News` (Keep + Takeout) rows into an existing client `.xlsx` template via `openpyxl`."""
     wb = openpyxl.load_workbook(template_path)
+    target_sheet = "News" if "News" in wb.sheetnames else ("News_Clean" if "News_Clean" in wb.sheetnames else "News")
 
-    for sheet_name, df, cols in [
-        ("News_Clean", clean_df, clean_columns),
-        ("Takeout_Spam", takeout_df, takeout_columns),
-    ]:
-        if sheet_name in wb.sheetnames:
-            ws = wb[sheet_name]
-            if ws.max_row > 1:
-                ws.delete_rows(2, ws.max_row - 1)
-        else:
-            ws = wb.create_sheet(title=sheet_name)
+    if target_sheet in wb.sheetnames:
+        ws = wb[target_sheet]
+        if ws.max_row > 1:
+            ws.delete_rows(2, ws.max_row - 1)
+    else:
+        ws = wb.create_sheet(title=target_sheet)
 
-        for c_idx, col_name in enumerate(cols, start=1):
-            ws.cell(row=1, column=c_idx, value=col_name)
+    for c_idx, col_name in enumerate(news_columns, start=1):
+        ws.cell(row=1, column=c_idx, value=col_name)
 
-        for r_idx, (_, row) in enumerate(df.iterrows(), start=2):
-            for c_idx, col_name in enumerate(cols, start=1):
-                val = row.get(col_name, "")
-                ws.cell(row=r_idx, column=c_idx, value="" if pd.isna(val) else val)
+    for r_idx, (_, row) in enumerate(combined_news_df.iterrows(), start=2):
+        for c_idx, col_name in enumerate(news_columns, start=1):
+            val = row.get(col_name, "")
+            ws.cell(row=r_idx, column=c_idx, value="" if pd.isna(val) else val)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(output_path)
@@ -586,15 +485,17 @@ def generate_cleaned_excel(
     selected_columns: list[str] | None = None,
     template_path: Path | str | None = None,
 ) -> Path:
-    """Generate Output 1: Cleaned Excel workbook (`.xlsx`) with dynamic formula Pivot & Conditional Formatting."""
+    """Generate Output 1: Excel workbook (`.xlsx`) with unified `News` sheet (Keep + Takeout),
+    strictly deduplicated `Statements`, and dynamic `Pivot` + Native Excel Charts (Keep only)."""
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    clean_df = news_df[news_df["Status_Takeout"] == "Keep"].reset_index(drop=True)
-    takeout_df = news_df[news_df["Status_Takeout"] != "Keep"].reset_index(drop=True)
+    keep_df = news_df[news_df["Status_Takeout"] == "Keep"].copy()
+    takeout_df = news_df[news_df["Status_Takeout"] != "Keep"].copy()
+    # Unified `News` sheet: Keep rows first, Takeout rows below (soft-gray highlighted)
+    combined_df = pd.concat([keep_df, takeout_df], ignore_index=True)
 
-    clean_columns = _resolve_clean_columns(clean_df, config, selected_columns=selected_columns)
-    takeout_columns = [c for c in DEFAULT_TAKEOUT_COLUMNS if c in takeout_df.columns]
+    news_columns = _resolve_news_columns(combined_df, config, selected_columns=selected_columns)
 
     tpl = Path(template_path) if template_path else (
         Path(config.output_templates.excel_template_path)
@@ -605,10 +506,8 @@ def generate_cleaned_excel(
         return _inject_into_excel_template(
             template_path=tpl,
             output_path=out,
-            clean_df=clean_df,
-            takeout_df=takeout_df,
-            clean_columns=clean_columns,
-            takeout_columns=takeout_columns,
+            combined_news_df=combined_df,
+            news_columns=news_columns,
         )
 
     workbook = xlsxwriter.Workbook(str(out))
@@ -617,7 +516,13 @@ def generate_cleaned_excel(
     )
     section_fmt = workbook.add_format({"bold": True, "font_size": 12, "font_color": "#1F4E78"})
     text_fmt = workbook.add_format({"valign": "top", "border": 1})
+    takeout_text_fmt = workbook.add_format(
+        {"valign": "top", "border": 1, "bg_color": "#F2F2F2", "font_color": "#7F7F7F"}
+    )
     url_fmt = workbook.add_format({"font_color": "#0563C1", "underline": 1, "border": 1})
+    takeout_url_fmt = workbook.add_format(
+        {"font_color": "#7F7F7F", "underline": 1, "border": 1, "bg_color": "#F2F2F2"}
+    )
     num_fmt = workbook.add_format({"num_format": "#,##0", "border": 1})
     pct_fmt = workbook.add_format({"num_format": "0.0%", "border": 1})
     total_fmt = workbook.add_format({"bold": True, "bg_color": "#D9E1F2", "num_format": "#,##0", "border": 1})
@@ -627,34 +532,56 @@ def generate_cleaned_excel(
     red_fmt = workbook.add_format({"bg_color": "#FCE4D6", "font_color": "#C00000"})
     gray_fmt = workbook.add_format({"bg_color": "#EDEDED", "font_color": "#3F3F3F"})
 
-    # Sheet 1: News_Clean
-    clean_col_letters = _write_dataframe_sheet(
-        workbook, "News_Clean", clean_df, clean_columns,
-        header_fmt, text_fmt, url_fmt, yellow_fmt, green_fmt, red_fmt, gray_fmt,
+    # Sheet 1: Unified `News` (Keep + Takeout, AutoFilter enabled, Takeout rows soft-gray)
+    news_col_letters = _write_dataframe_sheet(
+        workbook,
+        "News",
+        combined_df,
+        news_columns,
+        header_fmt,
+        text_fmt,
+        takeout_text_fmt,
+        url_fmt,
+        takeout_url_fmt,
+        yellow_fmt,
+        green_fmt,
+        red_fmt,
+        gray_fmt,
     )
 
-    # Sheet 2: Takeout_Spam
+    # Sheet 2: Strictly deduplicated `Statements`
+    deduped_stmts = deduplicate_statements_df(statements_df)
+    stmt_cols = (
+        list(deduped_stmts.columns)
+        if not deduped_stmts.empty
+        else ["Report id", "Name", "Position", "Sentiment", "Quote"]
+    )
     _write_dataframe_sheet(
-        workbook, "Takeout_Spam", takeout_df, takeout_columns,
-        header_fmt, text_fmt, url_fmt, yellow_fmt, green_fmt, red_fmt, gray_fmt,
+        workbook,
+        "Statements",
+        deduped_stmts,
+        stmt_cols,
+        header_fmt,
+        text_fmt,
+        takeout_text_fmt,
+        url_fmt,
+        takeout_url_fmt,
+        yellow_fmt,
+        green_fmt,
+        red_fmt,
+        gray_fmt,
     )
 
-    # Sheet 3: Statements
-    stmt_cols = list(statements_df.columns) if not statements_df.empty else [
-        "Report id", "Name", "Position", "Sentiment", "Quote"
-    ]
-    _write_dataframe_sheet(
-        workbook, "Statements", statements_df, stmt_cols,
-        header_fmt, text_fmt, url_fmt, yellow_fmt, green_fmt, red_fmt, gray_fmt,
-    )
+    # Sheet 3: Dynamic `Pivot` driven by `config.pivot_config` (strictly Keep rows via COUNTIFS/SUMIFS)
+    configured_pivots = report_payload.get("configured_pivots")
+    if configured_pivots is None:
+        configured_pivots = compute_configured_pivots(keep_df, config)
 
-    # Sheet 4: Dynamic Formula Pivot
     _write_dynamic_pivot_sheet(
         workbook=workbook,
-        clean_count=len(clean_df),
-        clean_col_letters=clean_col_letters,
-        report_payload=report_payload,
-        config=config,
+        total_news_rows=len(combined_df),
+        news_col_letters=news_col_letters,
+        configured_pivots=configured_pivots,
         section_fmt=section_fmt,
         header_fmt=header_fmt,
         cell_fmt=text_fmt,

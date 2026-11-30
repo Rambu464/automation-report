@@ -109,7 +109,7 @@ def apply_three_layer_deduplication(
     # --- Layer 3: Cross-Media Token-Saving Grouping (KEEP ALL, assign Cluster_ID) ---
     cluster_ids = [""] * len(df)
     is_cluster_rep = [True] * len(df)
-    cluster_reps: list[tuple[str, int, str]] = []  # (cluster_id, rep_idx, rep_content)
+    cluster_reps: list[tuple[str, int, str, str]] = []  # (cluster_id, rep_idx, rep_title, rep_content)
     next_cluster_num = 1
 
     for idx in range(len(df)):
@@ -117,14 +117,30 @@ def apply_three_layer_deduplication(
             is_cluster_rep[idx] = False
             continue
         content = contents[idx]
+        title = titles[idx]
+
+        # Short/empty content still gets a unique singleton Cluster_ID so no Keep row has blank Cluster_ID
         if len(content) < min_cluster_content_chars:
+            cid = f"CL-{next_cluster_num:04d}"
+            next_cluster_num += 1
+            cluster_ids[idx] = cid
+            is_cluster_rep[idx] = True
             continue
 
         matched_cluster: str | None = None
-        for cid, rep_idx, rep_content in cluster_reps:
+        for cid, rep_idx, rep_title, rep_content in cluster_reps:
             if media_names[idx] == media_names[rep_idx]:
                 continue
             if fuzz.ratio(content, rep_content) >= content_threshold:
+                matched_cluster = cid
+                break
+            # Cross-media syndication / aggregator copy with identical headline and high partial body overlap
+            if (
+                len(title) >= 25
+                and len(rep_title) >= 25
+                and fuzz.ratio(title, rep_title) >= 95.0
+                and fuzz.partial_ratio(content, rep_content) >= 75.0
+            ):
                 matched_cluster = cid
                 break
 
@@ -136,7 +152,7 @@ def apply_three_layer_deduplication(
             next_cluster_num += 1
             cluster_ids[idx] = cid
             is_cluster_rep[idx] = True
-            cluster_reps.append((cid, idx, content))
+            cluster_reps.append((cid, idx, title, content))
 
     df["Status_Takeout"] = statuses
     df["Alasan_Spam"] = reasons
