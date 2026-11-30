@@ -22,7 +22,6 @@ export default function NewProjectModal({
   const [name, setName] = useState<string>("");
   const [clientId, setClientId] = useState<string>("");
   const [reportType, setReportType] = useState<"" | "daily" | "weekly" | "monthly" | "crisis">("");
-  const [cutoffDatetime, setCutoffDatetime] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -53,17 +52,15 @@ export default function NewProjectModal({
     setSubmitting(true);
     setError("");
     try {
-      const normalizedCutoff = cutoffDatetime ? cutoffDatetime.replace("T", " ") : "";
       const project = await createProject({
         name: name.trim(),
         client_id: clientId,
         report_type: reportType,
-        cutoff_datetime: normalizedCutoff,
+        cutoff_datetime: "",
       });
       setName("");
       setClientId("");
       setReportType("");
-      setCutoffDatetime("");
       onCreated(project);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal membuat project.");
@@ -167,19 +164,6 @@ export default function NewProjectModal({
                 </option>
               </select>
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-zinc-700">
-              Batas Tanggal &amp; Jam Cutoff{" "}
-              <span className="font-normal text-zinc-400">(WIB, Opsional)</span>
-            </label>
-            <input
-              type="datetime-local"
-              value={cutoffDatetime}
-              onChange={(e) => setCutoffDatetime(e.target.value)}
-              className="w-full rounded-xl border border-zinc-300 px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
-            />
           </div>
 
           {error && (

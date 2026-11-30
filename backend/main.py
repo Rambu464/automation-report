@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import shutil
 import tempfile
 import uuid
 from dataclasses import asdict
@@ -480,6 +481,23 @@ def create_app(
         )
         save_client_config(cfg, clients_dir=cfg_settings.clients_dir)
         return {"status": "created", "client_id": slug, "config": cfg.model_dump(mode="json")}
+
+    @app.delete("/api/clients/{client_id}")
+    def delete_client(client_id: str) -> dict[str, Any]:
+        slug = re.sub(r"[^a-z0-9_-]+", "_", client_id.strip().lower()).strip("_")
+        if not slug or slug != client_id.strip().lower():
+            raise HTTPException(status_code=400, detail="client_id tidak valid.")
+        existing = list_clients(clients_dir=cfg_settings.clients_dir)
+        if slug not in existing:
+            raise HTTPException(status_code=404, detail=f"Profil klien '{slug}' tidak ditemukan.")
+
+        client_dir = cfg_settings.clients_dir / slug
+        if client_dir.exists() and client_dir.is_dir():
+            shutil.rmtree(client_dir)
+        ClientMediaTierRepo(db).delete_for_client(slug)
+
+        remaining = list_clients(clients_dir=cfg_settings.clients_dir)
+        return {"status": "deleted", "client_id": slug, "clients": remaining}
 
     @app.get("/api/clients/{client_id}/config")
     def get_client_config(client_id: str) -> dict[str, Any]:

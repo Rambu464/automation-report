@@ -93,11 +93,10 @@ export default function AppShell({
   const reloadClients = async (selectId?: string) => {
     try {
       const list = await fetchClients();
-      if (list.length > 0) {
-        setClients(list);
-        if (selectId) setSelectedClient(selectId);
-        else if (!list.includes(selectedClient)) setSelectedClient(list[0]);
-      }
+      setClients(list);
+      if (selectId) setSelectedClient(selectId);
+      else if (list.length === 0) setSelectedClient("");
+      else if (!list.includes(selectedClient)) setSelectedClient(list[0]);
     } catch {
       // Backend might be starting
     }
@@ -391,6 +390,9 @@ export default function AppShell({
               onClientCreated={async (newId) => {
                 await reloadClients(newId);
               }}
+              onClientDeleted={async () => {
+                await reloadClients();
+              }}
             />
           ) : mode === "client_detail" ? (
             <div className="mx-auto max-w-6xl space-y-4">
@@ -404,7 +406,14 @@ export default function AppShell({
                   Kembali ke Daftar Klien
                 </button>
               </div>
-              <SettingsPanel clientId={clientId || selectedClient} />
+              <SettingsPanel
+                clientId={clientId || selectedClient}
+                canDelete={true}
+                onDeleted={async () => {
+                  await reloadClients();
+                  goClients();
+                }}
+              />
             </div>
           ) : mode === "home" ? (
             /* Home Dashboard: All Projects Grid */

@@ -119,6 +119,14 @@
 
 ## Changelog / Log Implementasi
 
+### 2026-11-27 — Hapus Profil Klien, Unified Save Config, & Validasi Modal Klien
+- **Ringkasan:** Menyempurnakan manajemen profil klien di Web UI & Backend agar klien dapat dihapus (termasuk klien terakhir), menyatukan tombol simpan `config.yaml` menjadi 1 tombol sticky, dan merapikan validasi modal Buat Profil Klien Baru.
+- **Perubahan Utama:**
+  - `backend/main.py` & `src/db/repositories.py`: Menambahkan `DELETE /api/clients/{client_id}` dan `ClientMediaTierRepo.delete_for_client()` untuk menghapus folder `clients/<client_id>/` & override tier SQLite-nya secara bersih.
+  - `frontend/src/components/SettingsPanel.tsx`: Menyatukan 3 tombol simpan `config.yaml` per kartu menjadi **1 tombol sticky `Simpan Semua Konfigurasi`** di header atas dengan indikator `Belum disimpan`, plus tombol `Hapus Klien`.
+  - `frontend/src/components/ClientsGrid.tsx` & `AppShell.tsx`: Menambahkan tombol hapus pada setiap kartu klien (termasuk empty state saat 0 klien), mengubah default `Fokus Monitoring` ke **`Brand Only`**, menambahkan validasi `required` (`*`), serta menampilkan/mewajibkan `Daftar Kompetitor` secara dinamis sesuai fokus monitoring.
+  - Verifikasi: **16/16 passed (`pytest`)** & **`tsc --noEmit` 0 error**.
+
 ### 2026-11-26 — Peningkatan Anti-Stale `ai_batch_cache`, Isolasi `takeout_registry`, & Insert Berita Manual (Req Upload)
 - **Ringkasan:** Mencegah *stale cache* saat prompt/model berubah, menyinkronkan koreksi manual QC ke `ai_batch_cache`, memperbaiki isolasi per klien pada `takeout_registry`, serta memindahkan fitur *Req Upload* ke tombol `+ Tambah Berita` di Tabel QC.
 - **Perubahan Utama:**

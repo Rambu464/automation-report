@@ -531,4 +531,10 @@ class ClientMediaTierRepo:
             row = conn.execute(sql, (client_id.strip().lower(),)).fetchone()
         return int(row["cnt"]) if row else 0
 
+    def delete_for_client(self, client_id: str) -> int:
+        sql = "DELETE FROM client_media_tier WHERE client_id = ?"
+        with self.db.connect() as conn:
+            cur = conn.execute(sql, (client_id.strip().lower(),))
+        return cur.rowcount
+
 

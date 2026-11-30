@@ -103,6 +103,9 @@ def test_fastapi_full_workflow_upload_sse_qc_config_media_and_export(tmp_path: P
             "/api/clients",
             json={"client_id": "mandiri", "client_name": "Duplicate"},
         ).status_code == 409
+        r_del_client = client.delete("/api/clients/mandiri")
+        assert r_del_client.status_code == 200
+        assert "mandiri" not in r_del_client.json()["clients"]
 
         # 2. Import Per-Client Custom Media Tier CSV (`client_media_tier`)
         csv_bytes = (

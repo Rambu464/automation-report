@@ -8,6 +8,7 @@ import {
   SentimentBriefData,
   TakedownItem,
   addClientTakedowns,
+  deleteClientProfile,
   deleteClientTakedown,
   fetchClientConfig,
   fetchClientCustomTierStatus,
@@ -19,13 +20,23 @@ import {
 
 interface SettingsPanelProps {
   clientId: string;
+  canDelete?: boolean;
+  onDeleted?: (deletedClientId: string) => Promise<void>;
 }
 
-export default function SettingsPanel({ clientId }: SettingsPanelProps) {
+export default function SettingsPanel({
+  clientId,
+  canDelete = true,
+  onDeleted,
+}: SettingsPanelProps) {
   const [config, setConfig] = useState<ClientConfigData | null>(null);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [savingAll, setSavingAll] = useState<boolean>(false);
+  const [deletingClient, setDeletingClient] = useState<boolean>(false);
   const [newColName, setNewColName] = useState<string>("");
   const [newColDesc, setNewColDesc] = useState<string>("");
   const [cfgMsg, setCfgMsg] = useState<string>("");
+  const [cfgErr, setCfgErr] = useState<string>("");
 
   // Per-Client Custom Media Tier Override (`client_media_tier`)
   const [tierFile, setTierFile] = useState<File | null>(null);
@@ -62,7 +73,9 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
   const [ntErr, setNtErr] = useState<string>("");
 
   useEffect(() => {
+    setIsDirty(false);
     setCfgMsg("");
+    setCfgErr("");
     setTierMsg("");
     setTierErr("");
     setPptxMsg("");
@@ -91,6 +104,7 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
     });
     setNewColName("");
     setNewColDesc("");
+    setIsDirty(true);
     setCfgMsg("");
   };
 
@@ -100,14 +114,44 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
       ...config,
       adhoc_columns: config.adhoc_columns.filter((c) => c.name !== name),
     });
+    setIsDirty(true);
     setCfgMsg("");
   };
 
   const handleSaveConfig = async () => {
     if (!config) return;
-    const saved = await updateClientConfig(clientId, config);
-    setConfig(saved);
-    setCfgMsg("Konfigurasi klien & kolom Ad-Hoc berhasil disimpan ke config.yaml.");
+    setSavingAll(true);
+    setCfgErr("");
+    setCfgMsg("");
+    try {
+      const saved = await updateClientConfig(clientId, config);
+      setConfig(saved);
+      setIsDirty(false);
+      setCfgMsg("Semua konfigurasi klien (Ad-Hoc, Sentiment Brief, Newstrend Brief) tersimpan ke config.yaml.");
+    } catch (err) {
+      setCfgErr(err instanceof Error ? err.message : "Gagal menyimpan konfigurasi klien.");
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const handleDeleteClient = async () => {
+    if (!canDelete || deletingClient) return;
+    const confirmed = window.confirm(
+      `Hapus profil klien "${config?.client_name || clientId.toUpperCase()}" (${clientId})? File config.yaml, template PPTX, dan Custom Media Tier klien ini akan dihapus permanen.`
+    );
+    if (!confirmed) return;
+    setDeletingClient(true);
+    setCfgErr("");
+    try {
+      await deleteClientProfile(clientId);
+      if (onDeleted) {
+        await onDeleted(clientId);
+      }
+    } catch (err) {
+      setCfgErr(err instanceof Error ? err.message : "Gagal menghapus profil klien.");
+      setDeletingClient(false);
+    }
   };
 
   const handleImportCustomTier = async () => {
@@ -189,6 +233,8 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
       ...config,
       sentiment_brief: { ...currentBrief, ...patch },
     });
+    setIsDirty(true);
+    setCfgMsg("");
     setBriefMsg("");
   };
 
@@ -214,10 +260,11 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
         output_rules: dedupe(instr.output_rules),
       };
       setConfig({ ...config, sentiment_brief: imported });
+      setIsDirty(true);
       setRawBriefJson("");
       setShowJsonImport(false);
-      setBriefMsg(
-        `JSON berhasil diimpor (${imported.negative_guidelines.length} Neg, ${imported.neutral_guidelines.length} Neu, ${imported.positive_guidelines.length} Pos). Klik Simpan Brief untuk menyimpan ke config.yaml.`
+      setCfgMsg(
+        `JSON Sentiment Brief diimpor (${imported.negative_guidelines.length} Neg, ${imported.neutral_guidelines.length} Neu, ${imported.positive_guidelines.length} Pos). Klik "Simpan Semua Konfigurasi" di atas untuk menyimpan.`
       );
     } catch {
       setBriefErr("Format JSON tidak valid. Pastikan JSON utuh dari tanda { sampai }.");
@@ -269,6 +316,8 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
       ...config,
       newstrend_brief: { ...currentNtBrief, ...patch },
     });
+    setIsDirty(true);
+    setCfgMsg("");
     setNtMsg("");
   };
 
@@ -335,25 +384,71 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
 
   return (
     <div className="space-y-6">
-      {/* Focused Single-Client Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-            <Building2 className="h-5 w-5" />
+      {/* Sticky Unified Single-Client Header + Global Save & Delete */}
+      <div className="sticky top-0 z-20 space-y-2.5 rounded-2xl border border-zinc-200 bg-white/95 p-5 shadow-xs backdrop-blur-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-bold text-zinc-900">
+                  {config?.client_name || clientId.toUpperCase()}
+                </h1>
+                {config?.focus_type && (
+                  <span className="rounded-lg bg-zinc-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-600">
+                    {config.focus_type.replace(/_/g, " ")}
+                  </span>
+                )}
+                {isDirty && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    Belum disimpan
+                  </span>
+                )}
+              </div>
+              <p className="font-mono text-xs text-zinc-400">
+                clients/{clientId}/config.yaml
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-bold text-zinc-900">
-              {config?.client_name || clientId.toUpperCase()}
-            </h1>
-            <p className="font-mono text-xs text-zinc-400">
-              clients/{clientId}/config.yaml
-            </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canDelete && (
+              <button
+                type="button"
+                disabled={deletingClient}
+                onClick={handleDeleteClient}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingClient ? "Menghapus..." : "Hapus Klien"}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!config || savingAll}
+              onClick={handleSaveConfig}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Save className="h-4 w-4" />
+              {savingAll ? "Menyimpan..." : "Simpan Semua Konfigurasi"}
+            </button>
           </div>
         </div>
-        {config?.focus_type && (
-          <span className="rounded-lg bg-zinc-100 px-3 py-1 text-xs font-semibold uppercase text-zinc-600">
-            {config.focus_type.replace(/_/g, " ")}
-          </span>
+
+        {cfgMsg && (
+          <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{cfgMsg}</span>
+          </div>
+        )}
+        {cfgErr && (
+          <div className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{cfgErr}</span>
+          </div>
         )}
       </div>
 
@@ -418,22 +513,6 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
                   Tambah ke Daftar
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={handleSaveConfig}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                <Save className="h-4 w-4" />
-                Simpan ke config.yaml
-              </button>
-
-              {cfgMsg && (
-                <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-2.5 text-xs text-emerald-800">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>{cfgMsg}</span>
-                </div>
-              )}
             </>
           ) : (
             <p className="text-xs text-zinc-400">Memuat konfigurasi klien...</p>
@@ -810,23 +889,6 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
                 </button>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3">
-              <button
-                type="button"
-                onClick={handleSaveBrief}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                <Save className="h-4 w-4" />
-                Simpan Sentiment Brief ke config.yaml
-              </button>
-              {briefMsg && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />
-                  {briefMsg}
-                </span>
-              )}
-            </div>
           </div>
         )}
       </div>
@@ -965,23 +1027,6 @@ export default function SettingsPanel({ clientId }: SettingsPanelProps) {
                   Tambah
                 </button>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3">
-              <button
-                type="button"
-                onClick={handleSaveNtBrief}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                <Save className="h-4 w-4" />
-                Simpan Newstrend Brief ke config.yaml
-              </button>
-              {ntMsg && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />
-                  {ntMsg}
-                </span>
-              )}
             </div>
           </div>
         )}

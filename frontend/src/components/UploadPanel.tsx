@@ -31,9 +31,6 @@ export default function UploadPanel({
 }: UploadPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const [cutoffDatetime, setCutoffDatetime] = useState<string>(
-    project.cutoff_datetime ? project.cutoff_datetime.replace(" ", "T") : ""
-  );
   const [savedTakedownCount, setSavedTakedownCount] = useState<number>(0);
   const [stagedPreview, setStagedPreview] = useState<RawPreviewData | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
@@ -41,7 +38,6 @@ export default function UploadPanel({
   const [error, setError] = useState<string>("");
 
   useEffect(() => {
-    setCutoffDatetime(project.cutoff_datetime ? project.cutoff_datetime.replace(" ", "T") : "");
     setFiles([]);
     setSuccessMsg("");
     setError("");
@@ -56,7 +52,7 @@ export default function UploadPanel({
     } else {
       setStagedPreview(null);
     }
-  }, [project.project_id, project.client_id, project.cutoff_datetime, project.latest_job_id]);
+  }, [project.project_id, project.client_id, project.latest_job_id]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -84,12 +80,11 @@ export default function UploadPanel({
     setSuccessMsg("");
     setSaving(true);
     try {
-      const normalizedCutoff = cutoffDatetime ? cutoffDatetime.replace("T", " ") : "";
       const res = await stageRawFiles({
         projectId: project.project_id,
         clientId: project.client_id,
         files,
-        cutoffDatetime: normalizedCutoff,
+        cutoffDatetime: project.cutoff_datetime || "",
       });
       setStagedPreview(res.raw_preview);
       setFiles([]);
@@ -165,19 +160,6 @@ export default function UploadPanel({
             ))}
           </div>
         )}
-
-        {/* Cutoff */}
-        <div className="max-w-sm">
-          <label className="mb-1 block text-xs font-semibold text-zinc-600">
-            Batas Tanggal &amp; Jam Cutoff (WIB, Opsional)
-          </label>
-          <input
-            type="datetime-local"
-            value={cutoffDatetime}
-            onChange={(e) => setCutoffDatetime(e.target.value)}
-            className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-          />
-        </div>
 
         {/* Previously Staged Files Summary */}
         {stagedPreview && stagedPreview.files.length > 0 && (

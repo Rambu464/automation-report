@@ -243,6 +243,19 @@ export async function createClientProfile(payload: {
   return res.json();
 }
 
+export async function deleteClientProfile(
+  clientId: string
+): Promise<{ status: string; client_id: string; clients: string[] }> {
+  const res = await fetch(`${API_BASE}/api/clients/${clientId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Gagal menghapus profil klien." }));
+    throw new Error(err.detail || "Gagal menghapus profil klien.");
+  }
+  return res.json();
+}
+
 export interface RawPreviewData {
   files: Array<{ name: string; size_bytes: number }>;
   total_raw_news: number;

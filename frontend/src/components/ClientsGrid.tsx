@@ -10,10 +10,12 @@ import {
   X,
   Save,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 import {
   ClientConfigData,
   createClientProfile,
+  deleteClientProfile,
   fetchClientConfig,
 } from "@/lib/api";
 
@@ -21,12 +23,14 @@ interface ClientsGridProps {
   clients: string[];
   onOpenClient: (clientId: string) => void;
   onClientCreated: (newClientId: string) => Promise<void>;
+  onClientDeleted: (deletedClientId: string) => Promise<void>;
 }
 
 export default function ClientsGrid({
   clients,
   onOpenClient,
   onClientCreated,
+  onClientDeleted,
 }: ClientsGridProps) {
   const [configs, setConfigs] = useState<Record<string, ClientConfigData>>({});
   const [loading, setLoading] = useState<boolean>(true);
@@ -37,7 +41,7 @@ export default function ClientsGrid({
   const [newClientName, setNewClientName] = useState<string>("");
   const [newFocusType, setNewFocusType] = useState<
     "brand_only" | "brand_and_competitor" | "crisis"
-  >("brand_and_competitor");
+  >("brand_only");
   const [newTierCol, setNewTierCol] = useState<string>("");
   const [newCompetitors, setNewCompetitors] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -75,6 +79,17 @@ export default function ClientsGrid({
       setErr("ID Klien dan Nama Resmi Klien wajib diisi.");
       return;
     }
+    const parsedCompetitors =
+      newFocusType === "brand_only"
+        ? []
+        : newCompetitors
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+    if (newFocusType === "brand_and_competitor" && parsedCompetitors.length === 0) {
+      setErr("Daftar Kompetitor wajib diisi jika Fokus Monitoring adalah Brand + Kompetitor.");
+      return;
+    }
     setSubmitting(true);
     setErr("");
     try {
@@ -84,14 +99,12 @@ export default function ClientsGrid({
         focus_type: newFocusType,
         custom_tier_enabled: true,
         custom_tier_column: newTierCol.trim(),
-        competitors: newCompetitors
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
+        competitors: parsedCompetitors,
       });
       await onClientCreated(res.client_id);
       setNewClientId("");
       setNewClientName("");
+      setNewFocusType("brand_only");
       setNewTierCol("");
       setNewCompetitors("");
       setShowModal(false);
@@ -127,9 +140,17 @@ export default function ClientsGrid({
       </div>
 
       {/* Per-Client Cards Grid */}
-      {loading && Object.keys(configs).length === 0 ? (
+      {loading && Object.keys(configs).length === 0 && clients.length > 0 ? (
         <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-400">
           Memuat daftar konfigurasi klien...
+        </div>
+      ) : clients.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center">
+          <Building2 className="mx-auto mb-3 h-10 w-10 text-zinc-300" />
+          <h2 className="text-sm font-semibold text-zinc-700">Belum ada Profil Klien</h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Klik <strong>Buat Klien Baru</strong> di kanan atas untuk menambahkan konfigurasi klien pertama.
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -154,9 +175,38 @@ export default function ClientsGrid({
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
                       <Building2 className="h-5 w-5" />
                     </div>
-                    <span className="rounded-lg bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-600">
-                      {cfg?.focus_type?.replace(/_/g, " ") || "client"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-lg bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-600">
+                        {cfg?.focus_type?.replace(/_/g, " ") || "client"}
+                      </span>
+                      <button
+                        type="button"
+                        title={`Hapus profil klien ${cid.toUpperCase()}`}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (
+                            !window.confirm(
+                              `Hapus profil klien "${cfg?.client_name || cid.toUpperCase()}" (${cid})? File config.yaml dan Custom Tier klien ini akan dihapus permanen.`
+                            )
+                          ) {
+                            return;
+                          }
+                          try {
+                            await deleteClientProfile(cid);
+                            await onClientDeleted(cid);
+                          } catch (error) {
+                            window.alert(
+                              error instanceof Error
+                                ? error.message
+                                : "Gagal menghapus profil klien."
+                            );
+                          }
+                        }}
+                        className="rounded-lg p-1 text-zinc-300 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <h3 className="mt-3 text-sm font-bold text-zinc-900 group-hover:text-blue-700">
@@ -218,10 +268,11 @@ export default function ClientsGrid({
             <form onSubmit={handleCreate} className="space-y-3.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  ID Klien (huruf kecil tanpa spasi)
+                  ID Klien (huruf kecil tanpa spasi) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
+                  required
                   value={newClientId}
                   onChange={(e) => setNewClientId(e.target.value)}
                   placeholder="Contoh: mandiri, telkom, bca"
@@ -232,10 +283,11 @@ export default function ClientsGrid({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Nama Resmi Klien
+                  Nama Resmi Klien <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
+                  required
                   value={newClientName}
                   onChange={(e) => setNewClientName(e.target.value)}
                   placeholder="Contoh: Bank Mandiri (Persero) Tbk"
@@ -246,9 +298,10 @@ export default function ClientsGrid({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                    Fokus Monitoring
+                    Fokus Monitoring <span className="text-rose-500">*</span>
                   </label>
                   <select
+                    required
                     value={newFocusType}
                     onChange={(e) =>
                       setNewFocusType(
@@ -257,14 +310,15 @@ export default function ClientsGrid({
                     }
                     className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
                   >
-                    <option value="brand_and_competitor">Brand + Kompetitor</option>
                     <option value="brand_only">Brand Only</option>
+                    <option value="brand_and_competitor">Brand + Kompetitor</option>
                     <option value="crisis">Crisis / Issue</option>
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                    Kolom Custom Tier
+                    Kolom Custom Tier{" "}
+                    <span className="font-normal text-zinc-400">(Opsional)</span>
                   </label>
                   <input
                     type="text"
@@ -276,18 +330,26 @@ export default function ClientsGrid({
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Daftar Kompetitor (opsional, pisah koma)
-                </label>
-                <input
-                  type="text"
-                  value={newCompetitors}
-                  onChange={(e) => setNewCompetitors(e.target.value)}
-                  placeholder="Contoh: BRI, BNI, BCA, BTN"
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-                />
-              </div>
+              {newFocusType !== "brand_only" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                    Daftar Kompetitor (pisah koma){" "}
+                    {newFocusType === "brand_and_competitor" ? (
+                      <span className="text-rose-500">*</span>
+                    ) : (
+                      <span className="font-normal text-zinc-400">(Opsional)</span>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    required={newFocusType === "brand_and_competitor"}
+                    value={newCompetitors}
+                    onChange={(e) => setNewCompetitors(e.target.value)}
+                    placeholder="Contoh: BRI, BNI, BCA, BTN"
+                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              )}
 
               {err && (
                 <div className="flex items-center gap-2 rounded-xl bg-red-50 p-2.5 text-xs text-red-700">
