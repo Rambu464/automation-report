@@ -22,7 +22,7 @@ Dari pengalaman operasional analis, meminta AI (ChatGPT) menyusun template atau 
 | **Pasangan `Nama Media` & `URL`** | Rawan tertukar (*hallucination/mismatch*) saat AI menyalin ulang tabel berita. | **100% Terkunci di Python.** AI tidak pernah menulis ulang URL atau Nama Media; AI hanya mengembalikan label klasifikasi berbasis indeks `idx`, lalu `pandas` menggabungkannya kembali ke baris asli. |
 | **Penanganan *Spam* & *Newswire*** | Dihapus manual atau tidak tercatat alasannya. | Ditandai sebagai **`Takeout`** dilengkapi kolom **`Alasan_Spam`** + tersimpan di database SQLite untuk sinkronisasi otomatis ke *Monthly Report*. |
 | **Pencarian *Spokesperson* Rilis** | Cek manual satu per satu dari `Statements` lalu baca `Content` berita jika kosong. | **Otomatis 3-Tingkat:** Python cek `Statements` $\rightarrow$ jika kosong AI ekstrak dari `Content` $\rightarrow$ jika tidak ada otomatis diisi **`0`**. |
-| **Kolom *Ad-Hoc* (`Kluster`, `Paid/Earned`)** | Harus mengubah prompt manual berkali-kali. | Didefinisikan secara modular di `config.yaml` klien dan otomatis membentuk kolom baru di Excel & Pivot. |
+| **Custom Columns (`Kluster`, `Paid/Earned`)** | Harus mengubah prompt manual berkali-kali. | Didefinisikan secara modular di `config.yaml` klien (`custom_columns`) dan otomatis membentuk kolom baru di Excel & Pivot. |
 
 ---
 
@@ -258,7 +258,7 @@ Untuk memastikan pemrosesan 800 baris selalu selesai dalam **$< 3$ menit**, beba
 
 | Tahap AI | Input yang Dikirim ke LLM | Tugas Spesifik & Output | Optimasi Biaya & Integritas |
 | :--- | :--- | :--- | :--- |
-| **Pass 1 — Micro-Batch Classification & Extraction** | 25–35 perwakilan klaster per *call* (paralel maks. 5–8 *worker* `asyncio`). Tiap baris hanya mengirim `{idx, title, snippet, media_type, has_stmt}`. | Mengembalikan array JSON tervalidasi `Pydantic` berisi: `idx`, `status_takeout`, `alasan_spam`, `sentiment`, `draft_newstrend`, `nama_isu`, `content_type`, `spokesperson` & `jabatan` *(hanya jika `has_stmt == false`)*, serta seluruh **`adhoc_columns`** dari `config.yaml`. | **Integer ID Mapping** (`idx: 1..35` menggantikan hash `ID` 64-karakter), **Smart Context Slicing** (~100–120 token `Content` yang sudah bersih dari *crawling noise*), & **SQLite `ai_batch_cache`**. |
+| **Pass 1 — Micro-Batch Classification & Extraction** | 25–35 perwakilan klaster per *call* (paralel maks. 5–8 *worker* `asyncio`). Tiap baris hanya mengirim `{idx, title, snippet, media_type, has_stmt}`. | Mengembalikan array JSON tervalidasi `Pydantic` berisi: `idx`, `status_takeout`, `alasan_spam`, `sentiment`, `draft_newstrend`, `nama_isu`, `content_type`, `spokesperson` & `jabatan` *(hanya jika `has_stmt == false`)*, serta seluruh **`custom_columns`** dari `config.yaml`. | **Integer ID Mapping** (`idx: 1..35` menggantikan hash `ID` 64-karakter), **Smart Context Slicing** (~100–120 token `Content` yang sudah bersih dari *crawling noise*), & **SQLite `ai_batch_cache`**. |
 | **Pass 2 — Global Newstrend Normalization & Negative Memory** | Daftar unik `(nama_isu, draft_newstrend, sentiment)` hasil Pass 1 + daftar referensi aktif dari SQLite **`negative_issue_memory`**. | Menyatukan variasi redaksi *Newstrend* yang membahas peristiwa sama agar 100% seragam di Pivot, menegakkan aturan kalimat aktif + `max_words` + awalan `"Kasus..."`/`"Tanggapan..."`, serta mengunci sentimen **`negative`** untuk isu berulang. | Hanya **1x API call** ringan per laporan; hasil isu negatif baru otomatis disimpan kembali ke `negative_issue_memory`. |
 | **Pass 3 — Narrative & Wording Engine** | Hanya angka terverifikasi dari **`report_payload.json`** (bukan teks mentah 800 berita). | Menghasilkan `narrative.json`: *Executive Summary*, *PR Analysis*, rekomendasi aksi untuk slide PPTX, serta narasi *Arah Percakapan Publik* untuk **Output 3 (*Wording*)**. | Hanya **1x API call**; tidak boleh mengarang angka atau URL karena seluruh statistik & tautan berita dikunci di `report_payload.json`. |
 
@@ -351,7 +351,7 @@ Berdasarkan referensi hasil kerja analis (studi kasus BNI Jember), sistem otomas
 flowchart TD
     RawExcel["1. Raw Excel Unduhan Analis<br/>(Standar: .xls with Statements + Opsional Daftar Req Upload/Takedown)"] --> PreClean["2. Python Pre-Cleaning & Media Lookup<br/>- Deduplikasi URL & Media Sama (Title+Content) + Sync Statements via ID<br/>- Split Date/Time, Filter Cutoff Jam, & Flag Jam 00:00<br/>- Pre-Filter Regex (Iklan/SEO), Lookup Custom Tier (Tier-BNI) & Hypestat<br/>- Auto-Takeout Newswire & Sync Historical Takeout (Monthly Registry)"]
 
-    PreClean --> AIBatch["3. 3-Pass AI Semantic, Spokesperson, & Narrative Engine<br/>- Pass 1: Micro-Batch (25-35 baris, idx mapping) -> Takeout/Alasan, Rilis/Organik, Spokesperson Fallback, Ad-Hoc<br/>- Pass 2: Global Newstrend Normalization ('Kasus...'/'Tanggapan...') + Negative Issue Memory<br/>- Pass 3: Narrative Engine dari report_payload.json (Executive Summary & Arah Percakapan Wording)"]
+    PreClean --> AIBatch["3. 3-Pass AI Semantic, Spokesperson, & Narrative Engine<br/>- Pass 1: Micro-Batch (25-35 baris, idx mapping) -> Takeout/Alasan, Rilis/Organik, Spokesperson Fallback, Custom Columns<br/>- Pass 2: Global Newstrend Normalization ('Kasus...'/'Tanggapan...') + Negative Issue Memory<br/>- Pass 3: Narrative Engine dari report_payload.json (Executive Summary & Arah Percakapan Wording)"]
 
     AIBatch -->|"Join via ID Asli (100% Anti-Mismatch URL)"| CleanDF["4. DataFrame Terverifikasi & Auto-Pivot (Python pandas)<br/>- Gabung Keep + Takeout di 1 Sheet News (Highlight Abu-Abu + AutoFilter)<br/>- Hitung Pivot & configured_pivots HANYA dari Status_Takeout == 'Keep'<br/>- Pilih 2-3 Berita Positif/Negatif Kompetitor by Tier"]
 
@@ -412,7 +412,7 @@ Newstensity/
   2. **Tab *"Takeout & Alasan Spam"*** untuk meninjau alasan *takeout*/*takedown* atau memulihkan baris yang keliru ditandai.
   3. **Tab *"Berita Rilis & Spokesperson (`0`)"*** untuk *double check* cepat berita rilis tanpa narasumber.
   4. **Tab *"Mirip Judul (`Flag_Near_Dup`)"*** untuk memeriksa cepat berita di media sama yang judulnya mirip $\ge 90\%$ namun isinya berbeda (kasus berita bersambung / *update* angka).
-- **Client Export *Column Picker*:** Analis dapat mencentang kolom mana saja yang ikut diekspor pada file Excel untuk klien (misal menyembunyikan kolom bantu internal `Flag_Cutoff_00` / `Alasan_Spam` pada salinan klien, sementara menyertakan kolom *ad-hoc* `Kluster`, `Paid_Earned`, dan `TIER <KLIEN>`).
+- **Client Export *Column Picker*:** Analis dapat mencentang kolom mana saja yang ikut diekspor pada file Excel untuk klien (misal menyembunyikan kolom bantu internal `Flag_Cutoff_00` / `Alasan_Spam` pada salinan klien, sementara menyertakan *Custom Columns* `Kluster`, `Paid_Earned`, dan `TIER <KLIEN>`).
 
 ### D. Strategi *Excel Engineering* (Library Python Khusus Excel)
 | Tahap Excel | Library Python | Fungsi Spesifik |

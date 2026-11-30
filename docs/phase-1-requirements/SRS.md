@@ -21,9 +21,9 @@ flowchart LR
 
 | Fase SDLC | Fokus & Aktivitas Utama | *Deliverables* / Output |
 | :--- | :--- | :--- |
-| **Phase 1: Planning & Requirement Analysis** | Pemetaan alur analis senior (studi kasus BRI), aturan *Takeout & Alasan Spam*, standardisasi *Newstrend* berawalan sentimen, logika 3-tingkat *Spokesperson* (`Statements` $\rightarrow$ `Content` $\rightarrow$ `0`), analisis kompetitor/SoV, serta kolom *ad-hoc*. | `BRD.md` & `SRS.md` |
+| **Phase 1: Planning & Requirement Analysis** | Pemetaan alur analis senior (studi kasus BRI), aturan *Takeout & Alasan Spam*, standardisasi *Newstrend* berawalan sentimen, logika 3-tingkat *Spokesperson* (`Statements` $\rightarrow$ `Content` $\rightarrow$ `0`), analisis kompetitor/SoV, serta *Custom Columns* & konfigurasi Pivot/Chart per klien. | `BRD.md` & `SRS.md` |
 | **Phase 2: System & AI Architecture Design** | Perancangan skema SQLite (`ai_cache`, `takeout_registry` untuk sinkronisasi bulanan, `negative_issue_memory`, & `media_hypestat_lookup`), struktur fleksibel `config.yaml`, `report_payload.json`, dan arsitektur **Next.js + FastAPI**. | `SAD.md` (`docs/phase-2-design/`) |
-| **Phase 3: Implementation (Modular Build)** | **Sprint 1:** Ingestion Excel (`.xls with Statements` via `python-calamine`), Validasi Jam `00:00` (*Cutoff*), Lookup *Custom Media Tier/Hypestat* & *Newswire/Media Bazar*, serta Sinkronisasi *Takeout* Historis.<br>**Sprint 2:** Cloud AI Semantic Engine (*Spam/Iklan Takeout + Alasan*, *Newstrend Kalimat Aktif*, *3-Tier Spokesperson Extraction*, & *Ad-Hoc Columns*).<br>**Sprint 3:** Auto-Pivot Engine (*Tipe Media, Newstrend, Nama Isu, Spokesperson Rilis*), Kurasi 2–3 Berita Kompetitor, & Triple-Deliverable Generator (`xlsxwriter`/`openpyxl` + `python-pptx` + `Wording`).<br>**Sprint 4:** Local Web UI (**Next.js** Frontend + **FastAPI** Backend + SSE Progress + Spreadsheet QC Table + Ad-Hoc Column & Column Picker). | Source Code Modular (`src/`, `backend/`, `frontend/`) |
+| **Phase 3: Implementation (Modular Build)** | **Sprint 1:** Ingestion Excel (`.xls with Statements` via `python-calamine`), Validasi Jam `00:00` (*Cutoff*), Lookup *Custom Media Tier/Hypestat* & *Newswire/Media Bazar*, serta Sinkronisasi *Takeout* Historis.<br>**Sprint 2:** Cloud AI Semantic Engine (*Spam/Iklan Takeout + Alasan*, *Newstrend Kalimat Aktif*, *3-Tier Spokesperson Extraction*, & *Custom Columns*).<br>**Sprint 3:** Auto-Pivot Engine (*Tipe Media, Newstrend, Nama Isu, Spokesperson Rilis, & per-client `pivot_config`*), Kurasi 2–3 Berita Kompetitor, & Triple-Deliverable Generator (`xlsxwriter`/`openpyxl` + `python-pptx` + `Wording`).<br>**Sprint 4–6:** Local Web UI (**Next.js** + **FastAPI** + SSE Progress + Step-by-Step Pipeline Studio + Spreadsheet QC Table + Custom Columns, `pivot_config` Editor, & Column Picker). | Source Code Modular (`src/`, `backend/`, `frontend/`) |
 | **Phase 4: Testing & Quality Control (QA)** | Uji coba menggunakan dataset riil (maks. 800 baris), validasi akurasi *Takeout*, *Spokesperson*, *Sentiment*, dan *Newstrend* terhadap kurasi analis senior, serta verifikasi 0 selisih angka *Pivot*. | Laporan Hasil QA & Benchmark Performa |
 | **Phase 5: Local Deployment & Handover** | Paket skrip *one-click launcher* lokal (FastAPI + Next.js) agar analis dapat langsung menjalankan sistem di laptop Windows sebelum pukul 09.00 WIB. | Sistem Produksi Lokal Siap Pakai |
 
@@ -39,7 +39,7 @@ flowchart LR
 3. **Arsitektur 3 Lapis (*Core Engine* Terpisah dari *Web UI*):**
    - **`src/` (Deterministic Python Core):** Memegang kendali penuh atas integritas pasangan data (`ID`, `Media Name`, `Page/URL`, `Date`), *Auto-Pivot*, dan *Triple-Deliverable Generator* (mencegah *mismatch* Nama Media & URL oleh AI).
    - **`backend/` (FastAPI):** Membungkus `src/` menjadi REST API + *Server-Sent Events (SSE)* untuk *progress bar real-time*.
-   - **`frontend/` (Next.js):** Memberikan antarmuka web lokal interaktif (upload *drag-and-drop*, tabel QC mirip Excel di browser, form kolom *ad-hoc*, dan *Column Picker* ekspor klien).
+   - **`frontend/` (Next.js):** Memberikan antarmuka web lokal interaktif (upload *drag-and-drop*, tabel QC mirip Excel di browser, form *Custom Columns* & Konfigurasi Pivot/Chart per klien, dan *Column Picker* ekspor klien).
 
 ---
 
@@ -49,7 +49,7 @@ flowchart LR
 
 | Peran di Sistem | Model & Provider | Estimasi Biaya | Alasan Pemilihan & Karakteristik |
 | :--- | :--- | :--- | :--- |
-| **Primary Model (Default)** | **DeepSeek-Flash (`deepseek-flash` / V4.1-Flash)** & **DeepSeek-V4-Pro** *(via DeepSeek API Resmi / OpenRouter)* | **Off-Peak (< 08.00 WIB / Weekend):** \$0.003 Hit / \$0.15 Miss / \$0.60 Out per 1M Token<br>**Peak (08.00–11.00 WIB):** \$0.006 Hit / \$0.30 Miss / \$1.20 Out per 1M Token | - **Penalaran Logika Terbaik di Kelas Open-Source:** Sangat presisi dalam mengeksekusi aturan spesifik klien (seperti filter iklan BRI, *prefix Newstrend* `"Kasus..."` / `"Tanggapan..."`, ekstraksi *Spokesperson* dari `Content`, dan kolom *ad-hoc*).<br>- **Automatic Context Caching:** *System Prompt* & *Client Brief* yang berulang otomatis di-*cache* di server (diskon hingga 98% pada *Cache Hit*).<br>- **Diskon Off-Peak 50%:** Eksekusi sebelum pukul **08.00 WIB** atau akhir pekan otomatis mendapat tarif separuh harga.<br>- **Bebas Vendor Lock-in:** 100% *OpenAI-compatible*. |
+| **Primary Model (Default)** | **DeepSeek-Flash (`deepseek-flash` / V4.1-Flash)** & **DeepSeek-V4-Pro** *(via DeepSeek API Resmi / OpenRouter)* | **Off-Peak (< 08.00 WIB / Weekend):** \$0.003 Hit / \$0.15 Miss / \$0.60 Out per 1M Token<br>**Peak (08.00–11.00 WIB):** \$0.006 Hit / \$0.30 Miss / \$1.20 Out per 1M Token | - **Penalaran Logika Terbaik di Kelas Open-Source:** Sangat presisi dalam mengeksekusi aturan spesifik klien (seperti filter iklan BRI, *prefix Newstrend* `"Kasus..."` / `"Tanggapan..."`, ekstraksi *Spokesperson* dari `Content`, dan *Custom Columns* klien).<br>- **Automatic Context Caching:** *System Prompt* & *Client Brief* yang berulang otomatis di-*cache* di server (diskon hingga 98% pada *Cache Hit*).<br>- **Diskon Off-Peak 50%:** Eksekusi sebelum pukul **08.00 WIB** atau akhir pekan otomatis mendapat tarif separuh harga.<br>- **Bebas Vendor Lock-in:** 100% *OpenAI-compatible*. |
 | **Secondary Open-Source Model** | **Qwen 2.5 72B / Qwen 3** *(via OpenRouter / DeepInfra / Alibaba Cloud)* | ~\$0.12 – \$0.30 / 1M Token | Sangat kuat pada tata bahasa Indonesia (penyusunan kalimat aktif *Newstrend* dengan batas maksimal kata), cocok sebagai *secondary model* atau *fallback*. |
 | **Fast Open-Source Fallback** | **Llama 3.3 70B Instruct** *(via Groq Cloud API)* | **Free Dev Tier** / Paid: ~\$0.59 / 1M Token | Kecepatan *inference* ekstrem (>300 token/detik), menjadi cadangan instan di jam sibuk pagi hari. |
 | **Optional Backup** | **Gemini 2.5 Flash** *(via Google AI Studio)* | **Free Tier** tersedia | Cadangan gratis dengan *context window* 1M token dan *Native JSON Schema* saat pengujian lokal. |
@@ -81,7 +81,7 @@ flowchart LR
 2. **Pre-Takeout Mekanis (0 Token untuk *Newswire* & *Historical Takeout*):** Berita dengan `Media Type Detail == Newswire` atau berita negatif yang sudah tercatat di database `takeout_registry` langsung ditandai `Takeout` oleh Python tanpa perlu memanggil API LLM.
 3. **Selective Spokesperson Extraction & Smart Context Slicing:** Baris yang sudah memiliki narasumber lengkap di sheet `Statements` tidak perlu diekstrak ulang oleh LLM; untuk baris lainnya, `Content` dipotong menjadi *Smart Snippet* (~100–120 token).
 4. **Temporary Integer ID Mapping:** Mengganti hash `ID` 64-karakter menjadi integer (`1, 2, 3...`) saat berkomunikasi dengan LLM (hemat $\pm 32.000$ token per 800 baris).
-5. **Micro-Batching (25–35 Berita/Call) & Dynamic Ad-Hoc JSON Schema (`Pydantic`):** Mengirim berita per kloter dengan skema JSON padat yang otomatis menyertakan kolom *ad-hoc* jika diaktifkan di `config.yaml`.
+5. **Micro-Batching (25–35 Berita/Call) & Dynamic Custom Columns JSON Schema (`Pydantic`):** Mengirim berita per kloter dengan skema JSON padat yang otomatis menyertakan *Custom Columns* (`custom_columns`) jika diaktifkan di `config.yaml`.
 6. **Local SQLite Multi-Table Caching (`sqlite3`):** Menyimpan hasil klasifikasi AI, memori isu negatif, daftar domain *Hypestat/Media Tier*, dan riwayat *Takeout* di database lokal (`data/newstent_state.db`) sehingga *re-run* dan kompilasi *Monthly Report* memakan 0 token.
 
 ### E. Tarif Resmi DeepSeek API & Simulasi Biaya Bulanan (800 Baris per Run)
@@ -112,9 +112,9 @@ flowchart TD
     ManualDownload["1. Input Manual Analis (.xls dari Dashboard)<br/>Topik & Cutoff diatur manual -> Unduh Excel with Statements"] --> PreClean["2. Pre-Cleaning, Cutoff & Media Enrichment (Python)<br/>Deduplikasi URL & Media Sama (Title+Content), Flag Jam 00:00, Cek Newswire/Media Bazar, Lookup Tier/Hypestat, Cek History Takeout"]
 
     SQLiteDB[("SQLite Local State DB<br/>- takeout_registry (Monthly Sync)<br/>- negative_issue_memory<br/>- media_tier_hypestat<br/>- ai_batch_cache")] <--> PreClean
-    ConfigKlien["Config Klien & Ad-Hoc Schema (config.yaml)<br/>Aturan Takeout/Iklan, Format Kalimat Newstrend, Kolom Ad-Hoc (Kluster/Paid/Earned)"] --> AI_Engine
+    ConfigKlien["Config Klien, Custom Columns & Pivot Config (config.yaml)<br/>Aturan Takeout/Iklan, Format Kalimat Newstrend, Custom Columns (Kluster/Paid/Earned), & Pivot/Chart Config"] --> AI_Engine
 
-    PreClean --> AI_Engine["3. AI Semantic & Spokesperson Engine (LLM)<br/>- Takeout & Alasan Spam (Filter Iklan/Out of Context)<br/>- Content Type (Rilis vs Organik) & Kolom Ad-Hoc<br/>- Fallback Spokesperson & Jabatan (Statements -> Content -> '0')<br/>- Koreksi Sentimen & Newstrend Kalimat Aktif ('Kasus...' / 'Tanggapan...')"]
+    PreClean --> AI_Engine["3. AI Semantic & Spokesperson Engine (LLM)<br/>- Takeout & Alasan Spam (Filter Iklan/Out of Context)<br/>- Content Type (Rilis vs Organik) & Custom Columns<br/>- Fallback Spokesperson & Jabatan (Statements -> Content -> '0')<br/>- Koreksi Sentimen & Newstrend Kalimat Aktif ('Kasus...' / 'Tanggapan...')"]
     SQLiteDB <--> AI_Engine
 
     AI_Engine -->|"Update History Takeout & Isu Negatif"| SQLiteDB
@@ -154,7 +154,7 @@ flowchart TD
   - Sistem mendukung pencocokan otomatis (*URL matching*) terhadap daftar link kiriman klien (seperti daftar **`Req Upload`** berita rilis/counter-narrative atau daftar **`Takedown` / moderasi**) terhadap sheet `News`.
   - Setiap `ID` dan `Page/URL` berita yang berstatus `Takeout` / `Takedown` disimpan secara persisten ke dalam tabel SQLite **`takeout_registry`** untuk sinkronisasi otomatis ke *Weekly* dan *Monthly Report*.
 
-### FR-03: Standardisasi *Newstrend*, Konsistensi Sentimen, *Spokesperson Fallback*, & Kolom *Ad-Hoc*
+### FR-03: Standardisasi *Newstrend*, Konsistensi Sentimen, *Spokesperson Fallback*, & *Custom Columns*
 - **FR-03.1 (Penyesuaian *Newstrend* Berbasis `Content` & Format Kalimat Aktif):**
   - Sistem tidak menggunakan mentah-mentah kolom `Newstrends` bawaan Newstensity, melainkan mengevaluasi ulang berdasarkan isi kolom **`Content`** dan `Title`.
   - Format `Newstrends` dibentuk sesuai konfigurasi klien (contoh: **berbentuk kalimat aktif dengan batas maksimal kata tertentu**) dan **biasanya mengandung kata yang mencerminkan sentimen berita**:
@@ -258,7 +258,7 @@ Untuk mempermudah pengoperasian harian oleh analis non-teknis tanpa harus membuk
 | Kategori | Deskripsi Asumsi / Risiko | Strategi Mitigasi pada Sistem |
 | :--- | :--- | :--- |
 | **Batasan Hulu Manual** | Pengaturan topik (`My Topics`), *cutoff*, dan *download* Excel masih dilakukan manual oleh analis. | Sistem menyediakan folder *watch/input* sederhana di mana analis cukup menaruh file `.xls` hasil unduhan, lalu menjalankan 1 perintah/klik untuk memproses sisanya secara otomatis. |
-| **Risiko Perubahan Kolom *Ad-Hoc* Klien** | Klien meminta kolom baru secara mendadak (misal `Kluster`, `Paid/Earned`, atau kategori khusus). | Skema prompt dan *output parser* (`Pydantic`) membaca daftar `custom_columns` langsung dari `config.yaml` klien sehingga analis/engineer cukup menambah definisi kolom di YAML tanpa mengubah kode inti. |
+| **Risiko Perubahan *Custom Columns* & Pivot Klien** | Klien meminta kolom baru atau bentuk tabel/grafik Pivot berbeda (misal `Kluster`, `Paid/Earned`, atau chart khusus). | Skema prompt, *output parser* (`Pydantic`), dan generator Excel/PPT membaca daftar `custom_columns` & `pivot_config` langsung dari `config.yaml` klien sehingga analis/engineer cukup mengaturnya lewat Web UI/YAML tanpa mengubah kode inti. |
 | **Risiko *Mismatch* Nama Media & URL oleh AI** | Saat AI disuruh membuat tabel/template berita langsung, AI sering mengarang atau menukar URL antar media. | AI hanya pernah menerima indeks integer (`idx: 1, 2, 3`) dan hanya mengembalikan label klasifikasi. Penggabungan kembali dengan `Media Name` dan `Page/URL` dilakukan 100% oleh `pandas` berdasarkan `ID`. |
 | **Risiko Berita Negatif *Takeout* Masuk Lagi di *Monthly Report*** | Tautan berita negatif yang sudah di-*takeout* di laporan harian ikut terunduh kembali saat tarik data bulanan. | Tabel SQLite `takeout_registry` menyimpan hash `ID` dan URL yang sudah di-*takeout* pada level harian sehingga otomatis di-*takeout* saat kompilasi *Monthly Report*. |
 
@@ -269,10 +269,10 @@ Untuk mempermudah pengoperasian harian oleh analis non-teknis tanpa harus membuk
 | Komponen | Teknologi / Library | Kegunaan |
 | :--- | :--- | :--- |
 | **Core Engine & Backend** | `Python 3.11+`, `FastAPI`, `uvicorn` | *Core engine* otomasi deterministik (`src/`) dan REST API + *Server-Sent Events (SSE)* lokal (`backend/`). |
-| **Frontend Web UI (Lokal)** | `Next.js`, `Tailwind CSS`, `shadcn/ui`, `AG Grid Community` / `@tanstack/react-table` | Antarmuka web lokal interaktif: upload *drag-and-drop*, *progress bar* live, tabel QC mirip Excel (*inline editing*), form kolom *ad-hoc*, dan *Column Picker*. |
+| **Frontend Web UI (Lokal)** | `Next.js`, `Tailwind CSS`, `shadcn/ui`, `AG Grid Community` / `@tanstack/react-table` | Antarmuka web lokal interaktif: upload *drag-and-drop*, *progress bar* live, tabel QC mirip Excel (*inline editing*), form *Custom Columns* & Pivot/Chart Config, dan *Column Picker*. |
 | **Excel Processing Engine** | `pandas`, **`python-calamine`** (Rust reader), **`xlsxwriter`**, **`openpyxl`** | `python-calamine` untuk baca `.xls`/`.xlsx` 5–10x lebih cepat & anti-error; `xlsxwriter` untuk menulis file baru lengkap dengan rumus Excel dinamis (`COUNTIFS`/`SUM`), *Conditional Formatting*, *Excel Table*, *auto-width*, & *Native Chart*; `openpyxl` untuk mengisi *template* Excel klien yang sudah ada. |
 | **Text Deduplication & Pre-Cleaning** | `rapidfuzz`, `re` (Regex), `urllib.parse` | Pengelompokan berita sindikasi ($\ge 90\%$ mirip), normalisasi URL, dan pembersihan *noise* hasil *crawling*. |
-| **Cloud AI SDK & Validation** | `openai` (DeepSeek, Qwen/OpenRouter, Groq, OpenAI), `google-genai`, `pydantic` | Pemrosesan *batch* semantik (*Takeout reason, Newstrend prefix, Spokesperson extraction from Content, Ad-hoc columns*) dengan validasi skema JSON ketat. |
+| **Cloud AI SDK & Validation** | `openai` (DeepSeek, Qwen/OpenRouter, Groq, OpenAI), `google-genai`, `pydantic` | Pemrosesan *batch* semantik (*Takeout reason, Newstrend prefix, Spokesperson extraction from Content, Custom Columns*) dengan validasi skema JSON ketat. |
 | **Local State & Caching DB** | `sqlite3` (Built-in Python) | Menyimpan 4 tabel lokal: `ai_cache`, `takeout_registry` (sinkronisasi *Monthly Report*), `negative_issue_memory` (konsistensi isu negatif), dan `media_tier_hypestat`. |
 | **Report Generators** | `python-pptx`, `matplotlib` / `seaborn` | Injeksi data & *native chart* ke `template.pptx` klien secara deterministik (tanpa risiko *mismatch* Media & URL) serta ekspor `.pdf`. |
-| **Config & Environment** | `python-dotenv`, `PyYAML` | Manajemen *API Keys* (`.env`) dan profil *brief* + kolom *ad-hoc* per klien (`clients/<klien>/config.yaml`). |
+| **Config & Environment** | `python-dotenv`, `PyYAML` | Manajemen *API Keys* (`.env`) dan profil *brief*, *Custom Columns*, serta `pivot_config` per klien (`clients/<klien>/config.yaml`). |
