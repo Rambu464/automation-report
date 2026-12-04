@@ -77,10 +77,10 @@ flowchart TD
 ## 4. Desain Database PostgreSQL 16 (Docker Compose Lokal)
 
 Dikelola melalui `src/db/database.py` dan `src/db/repositories.py` (*Repository Pattern*) menggunakan **`SQLAlchemy 2.0` + `psycopg`** yang dikonfigurasi lewat `DATABASE_URL` di `.env`:
-- **Operasional / Produksi Lokal (Docker Compose):** `postgresql+psycopg://newstent:***@localhost:5432/newstent` menggunakan image **`pgvector/pgvector:pg16`** (siap untuk *multi-user* terpusat maupun ekspansi *semantic search* arsip berita lintas tahun).
+- **Operasional / Produksi Lokal (Docker Compose):** `postgresql+psycopg://newstent:***@localhost:5440/newstent` menggunakan image **`pgvector/pgvector:pg16`** (port `5440:5432` agar tidak bentrok dengan proyek lain + migrasi skema via **`Alembic`**, siap untuk *multi-user* terpusat maupun ekspansi *semantic search* arsip berita lintas tahun).
 - **Unit Test (`pytest`):** Menggunakan *in-memory* SQLite (`sqlite:///:memory:`) secara otomatis agar *test suite* tetap berjalan cepat tanpa ketergantungan container aktif.
 
-Skema mencakup **6 tabel utama**:
+Skema mencakup **7 tabel utama** (dengan siklus state 2-tahap eksplisit `draft → stage1_running → awaiting_qc → stage2_running → completed` agar analis dapat merevisi QC & mengulang Tahap 2 Pivot/Export tanpa mengulang Tahap 1):
 
 ```mermaid
 erDiagram
@@ -91,12 +91,26 @@ erDiagram
         string report_type "daily | weekly | monthly | adhoc | crisis"
         string cutoff_datetime
         string latest_job_id
-        string status "draft | cleaned | classified | qc_applied | completed"
+        string status "draft | stage1_running | awaiting_qc | stage2_running | completed | failed"
         int total_raw
         int total_clean
         int total_takeout
         datetime created_at
         datetime updated_at
+    }
+
+    AGENT_TRACES {
+        string trace_id PK
+        string project_id
+        string stage "stage1_clean | stage1_ai | qc_sync | stage2_export | check_deck"
+        string agent_name
+        string prompt_version
+        jsonb tool_calls
+        int token_usage
+        int latency_ms
+        string verifier_status "passed | revised | warning"
+        int revision_count
+        datetime created_at
     }
 
     TAKEOUT_REGISTRY {
@@ -154,10 +168,13 @@ erDiagram
 
 ## 5. Modul Inti: 3-Layer Deduplikasi & 3-Tingkat *Spokesperson*
 
-### A. 3-Layer Deduplication Engine (`src/cleaning/deduplicator.py` — 0 Token AI)
-1. **Lapis 1 (*Normalized URL Duplicate*):** Strip `?utm_*`, `?page=*`, `m.`/`www.` → duplikat ditandai `Takeout` (`"Duplikat URL Persis"`). *(Plus cek `ID` lintas file saat kompilasi Monthly)*.
-2. **Lapis 2 (*Same-Media Near-Duplicate* — Syarat Ganda `AND`):** Pada `Media Name` sama, hanya ditandai `Takeout` jika `Title ≥ 90% AND Content ≥ 90%`. Jika hanya `Title` mirip tapi `Content < 90%`, tetap `Keep` dengan penanda `Flag_Near_Dup`.
-3. **Lapis 3 (*Cross-Media Token-Saving Grouping*):** Berita rilis kembar (`Content ≥ 90%`) di **media resmi berbeda** tetap `Keep` semua barisnya, namun dikelompokkan dalam 1 `Cluster_ID` agar hanya 1 perwakilan dikirim ke AI.
+### A. 3-Layer Deduplication, Subdomain-to-Root Lookup, & Content Quality Gate (`src/cleaning/` — 0 Token AI)
+1. **Subdomain-to-Root Media Lookup (`media_lookup.py`):** Cek *exact domain* dulu (misal `asia.nikkei.com`), lalu *strip subdomain bertahap* (`nasional.kompas.com` → `kompas.com`, `ekonomi.bisnis.com` → `bisnis.com`) sebelum *fallback* ke `Tier` bawaan `.xls`.
+2. **Content Quality Gate (`sanitizer.py`):** Mendeteksi halaman blokir (*Cloudflare / 403 Forbidden / boilerplate error*) atau teks bersih `< 250 karakter`, membersihkan teks sampahnya, lalu menandainya `content_status = "title_only"` agar LLM tidak salah menilai sentimen dari teks error.
+3. **3-Layer Deduplication (`deduplicator.py`):**
+   - **Lapis 1 (*Normalized URL Duplicate*):** Strip `?utm_*`, `?page=*`, `m.`/`www.` → duplikat ditandai `Takeout` (`"Duplikat URL Persis"`). *(Plus cek `ID` lintas file saat kompilasi Monthly)*.
+   - **Lapis 2 (*Same-Media Near-Duplicate* — Syarat Ganda `AND`):** Pada `Media Name` sama, hanya ditandai `Takeout` jika `Title ≥ 90% AND Content ≥ 90%`. Jika hanya `Title` mirip tapi `Content < 90%`, tetap `Keep` dengan penanda `Flag_Near_Dup`.
+   - **Lapis 3 (*Cross-Media Token-Saving Grouping*):** Berita rilis kembar (`Content ≥ 90%`) di **media resmi berbeda** tetap `Keep` semua barisnya, namun dikelompokkan dalam 1 `Cluster_ID` agar hanya 1 perwakilan dikirim ke AI.
 
 ### B. 3-Tingkat Ekstraksi *Spokesperson* & Anti-Duplikat (`src/ai_engine/spokesperson.py`)
 1. **Deduplikasi `Statements`:** Hapus duplikat `Report id` (simpan baris terlengkap) dan normalisasi nama (`normalize_speaker_name()` — trim spasi, *case-insensitive*) agar **0 duplikat `ID` dan 0 duplikat `Name`** di sheet `Statements` maupun rekap Pivot `Top Spokesperson`.
@@ -182,9 +199,10 @@ erDiagram
 
 ### B. Struktur *Skills* untuk Hermes Agent (`skills/`)
 1. **`skills/newstent-analyst/SKILL.md`:**
-   - SOP lengkap urutan pemanggilan MCP Tools (`run_cleaning` → `run_ai_classification` → **WAJIB berhenti & kirim `draft_qc.xlsx` ke analis** → tunggu balasan Excel QC → `apply_qc_from_excel` → `run_pivot_and_export` → `check_pptx_deck`).
-   - Larangan keras memodifikasi angka Pivot secara manual atau menuliskan ulang URL/Nama Media tanpa sumber `report_payload.json`.
-   - Kewajiban meminta konfirmasi analis (*Approval Gate*) sebelum memanggil `update_client_config` atau melakukan *bulk takeout*.
+   - **Conversational Brief Intake (Pra-Tahap 1):** Untuk klien baru, Hermes memetakan profil dari percakapan santai analis, bertanya balik singkat untuk detail yang kurang (*entitas, aturan takeout, custom columns, pivot_config*), menampilkan draf `config.yaml` untuk konfirmasi (*Approval Gate*), baru menyimpannya.
+   - **SOP Eksekusi 2-Tahap (`awaiting_qc`):** Urutan wajib pemanggilan MCP Tools (`run_cleaning` → `run_ai_classification` → **WAJIB berhenti di status `awaiting_qc` & kirim `draft_qc.xlsx` ke analis** → tunggu balasan Excel QC → `apply_qc_from_excel` → `run_pivot_and_export` → `check_pptx_deck`).
+   - **Bounded Self-Correction (Max 1–2 Putaran):** Jika `check_pptx_deck` mendeteksi *overflow* atau *placeholder* tertinggal, Hermes melakukan revisi terarah maksimal 1–2× lalu melampirkan *warning flag* (mencegah *infinite loop*).
+   - **Larangan & Audit:** Larangan keras memodifikasi angka Pivot manual atau menulis ulang URL/Nama Media tanpa `report_payload.json`, serta wajib menampilkan ringkasan biaya/durasi dari tabel `agent_traces` di akhir laporan.
 2. **`skills/binokular-deck/references/slide-rules.md`:**
    - Rulebook gaya presentasi Binokular (adaptasi konsep `jinba-consulting-pptx-skill` dalam Bahasa Indonesia): aturan **Action Title** (judul slide berupa kesimpulan angka, bukan label generik), **1 dokumen = 1 istilah konsisten**, larangan frasa klise AI, dan aturan tata letak bersih untuk *Consulting Deck*.
 
@@ -325,5 +343,5 @@ Newstensity/
 | **MCP Bridge** | **`mcp` (`FastMCP`)** | Mengekspos seluruh modul `src/` sebagai *Tools* terstandar untuk Hermes Agent. |
 | **Core Data & Excel** | `Python 3.11+`, `pandas`, `python-calamine`, `xlsxwriter`, `openpyxl`, `rapidfuzz` | Baca `.xls` cepat, deduplikasi 3 lapis, *Auto-Pivot*, dan pembuatan Excel ber-rumus dinamis + *Native Chart*. |
 | **Cloud AI & Validation** | `openai` SDK (async), `pydantic`, `PyYAML` | 3-Pass micro-batching ke DeepSeek/OpenRouter/Fallback dengan skema JSON ketat. |
-| **Database & Cache** | **PostgreSQL 16 (`pgvector/pgvector:pg16`)**, `SQLAlchemy 2.0`, `psycopg[binary]` | Persistensi 6 tabel *state*, `ai_batch_cache` (`human_qc`), `takeout_registry`, `negative_issue_memory`, & *Custom Tier* (dengan SQLite `:memory:` khusus untuk `pytest`). |
+| **Database & Cache** | **PostgreSQL 16 (`pgvector/pgvector:pg16`, port `5440`)**, `SQLAlchemy 2.0`, `Alembic`, `psycopg[binary]` | Persistensi 7 tabel *state* (termasuk `agent_traces`), `ai_batch_cache` (`human_qc`), `takeout_registry`, `negative_issue_memory`, & *Custom Tier* (dengan SQLite `:memory:` khusus untuk `pytest`). |
 | **Report & QA** | `python-pptx`, `matplotlib`, `LibreOffice` *(opsional Visual QA)* | Perakitan PPTX (*Template* / *Consulting Deck*), validator `check_pptx_deck`, dan render PNG/PDF. |
