@@ -1,14 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import {
   FileSpreadsheet,
   Filter,
   Sparkles,
   Download,
-  ChevronDown,
-  ChevronUp,
-  Terminal,
   ArrowUpRight,
 } from "lucide-react";
 import { ProjectItem, QCResponse } from "@/lib/api";
@@ -41,7 +38,6 @@ export default function WorkflowCanvas({
   qcData,
   onSelectNode,
 }: WorkflowCanvasProps) {
-  const [logOpen, setLogOpen] = useState<boolean>(true);
   const hasRaw =
     Boolean(project.latest_job_id) ||
     ["raw_uploaded", "precleaned", "completed"].includes(project.status);
@@ -278,55 +274,6 @@ export default function WorkflowCanvas({
             </div>
           </button>
         </div>
-      </div>
-
-      {/* Bottom Collapsible Run Log Console */}
-      <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setLogOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-        >
-          <span className="inline-flex items-center gap-2">
-            <Terminal className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.6} />
-            <span className="font-semibold text-zinc-800">Run Log</span>
-            <span className="text-zinc-400">· {project.name}</span>
-          </span>
-          <span className="inline-flex items-center gap-2 text-[11px] text-zinc-500">
-            {isCompleted
-              ? "Completed (0 errors)"
-              : hasPrecleaned
-              ? "Pre-Cleaned"
-              : hasRaw
-              ? "Raw Staged"
-              : "Draft"}
-            {logOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-          </span>
-        </button>
-
-        {logOpen && (
-          <div className="border-t border-zinc-100 bg-zinc-50/70 px-4 py-3 font-mono text-[11px] text-zinc-600">
-            {hasPrecleaned && meta ? (
-              <div className="space-y-1">
-                <div>
-                  <span className="text-emerald-600">●</span> [Pre-Cleaning] Raw: {meta.total_raw} baris → Keep: {meta.total_clean} | Takeout: {meta.total_takeout} | Cutoff: {meta.cutoff_wib}
-                </div>
-                <div>
-                  <span className="text-emerald-600">●</span> [Media Tier] {Object.entries(tiers).map(([k, v]) => `${k}: ${v}`).join(" · ") || "Unassigned"}
-                </div>
-                {isCompleted && sent && (
-                  <div>
-                    <span className="text-emerald-600">●</span> [Sentiment] Positif: {sent.positive} | Netral: {sent.neutral} | Negatif: {sent.negative}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-zinc-400">
-                Belum ada proses dijalankan. Klik node &ldquo;Input Raw Data&rdquo; untuk mengunggah file .xls/.xlsx.
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

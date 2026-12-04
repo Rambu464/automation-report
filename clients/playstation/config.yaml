@@ -1,0 +1,103 @@
+client_id: playstation
+client_name: Playstation
+focus_type: brand_only
+takeout_rules:
+  auto_takeout_newswire: true
+  exclude_pure_ads: true
+  content_noise_patterns: []
+  regex_spam_patterns: []
+  client_specific_exclusions: []
+  sync_sensitive_negative_to_monthly: true
+newstrend_rules:
+  evaluate_from_content: true
+  sentence_style: active_sentence
+  max_words: 12
+  enforce_negative_consistency: true
+  sentiment_wording_hints:
+    negative: Biasanya mengandung kata seperti 'Kasus ...'
+    neutral: Biasanya mengandung kata seperti 'Tanggapan ...'
+    positive: Kalimat aktif langsung yang merepresentasikan aksi/kinerja positif
+media_and_spokesperson:
+  classify_content_type:
+  - Rilis
+  - Organik
+  classify_media_detail:
+  - Organik
+  - Newswire
+  - Media Bazar
+  custom_tier:
+    enabled: false
+    client_key: playstation
+    excel_column_name: TIER PLAYSTATION
+    fallback_to_bino_tier: true
+  spokesperson_fallback_to_content: true
+  spokesperson_missing_value: '0'
+adhoc_columns:
+- name: Kluster
+  description: Kelompokkan tema/divisi utama pemberitaan klien
+- name: Paid_Earned
+  description: Klasifikasikan menjadi 'Paid' (advertorial/rilis berbayar) atau 'Earned'
+    (liputan organik)
+competitors:
+  enabled: false
+  entities: []
+  evaluate_using_competitor_pov: true
+  daily_highlight_count_per_sentiment: 3
+  prioritize_by_media_tier:
+  - Tier 1
+  - Tier 2
+  - Tier 3
+output_templates:
+  pptx_template_path: null
+  excel_template_path: null
+  wording_include_sosmed_block: false
+sentiment_brief:
+  brief_uuid: ''
+  deskripsi: ''
+  analyst_verdict: ''
+  negative_guidelines: []
+  neutral_guidelines: []
+  positive_guidelines: []
+  output_rules: []
+newstrend_brief:
+  brief_uuid: 854109f8-cfe6-4fc7-a231-1649545e9d9f
+  client_name: All Client
+  deskripsi: Pembuatan newstrend secara otomatis
+  clustering_method: general
+  general_guideline: 'Kelompokkan berita berdasarkan kemiripan topik utama pada Title
+    dan Content.
+
+    Berita yang membahas topik utama yang sama harus menggunakan Newstrend yang sama.
+
+    Perbedaan pilihan kata, susunan kalimat, atau gaya bahasa tidak menjadi alasan
+    untuk membuat Newstrend yang berbeda apabila topik utama sama.
+
+    Jangan mengelompokkan berita yang hanya memiliki entitas, isu umum, tema, sektor,
+    atau konteks yang sama apabila topik utama yang dibahas berbeda.'
+  additional_information: 'Newstrend berfungsi sebagai identifier untuk mengelompokkan
+    berita dengan topik utama yang sama.
+
+    Prioritaskan konsistensi Newstrend daripada variasi wording untuk berita yang
+    memiliki topik utama yang sama.
+
+    Perubahan atau penambahan informasi dalam berita tidak memerlukan Newstrend baru
+    apabila topik utama tetap sama.'
+  examples:
+  - context: Beberapa berita memiliki kemiripan isi pada Title dan Content serta membahas
+      topik utama yang sama dengan pilihan kata yang berbeda.
+    pattern: Gunakan Newstrend yang sama untuk seluruh berita.
+  - context: Beberapa berita memiliki informasi tambahan atau perkembangan baru, tetapi
+      tetap membahas topik utama yang sama.
+    pattern: Gunakan Newstrend yang sama untuk seluruh berita.
+  - context: Beberapa berita memiliki kemiripan pada Title, tetapi Content membahas
+      topik utama yang berbeda.
+    pattern: Gunakan Newstrend yang berbeda untuk setiap topik utama.
+  - context: Beberapa berita memiliki kemiripan isi pada Content, tetapi masing-masing
+      membahas peristiwa atau topik utama yang berbeda.
+    pattern: Gunakan Newstrend yang berbeda untuk setiap topik utama.
+  - context: Beberapa berita merupakan pembaruan dari berita sebelumnya dan tetap
+      membahas topik utama yang sama.
+    pattern: Gunakan Newstrend yang sama untuk seluruh berita.
+  - context: Beberapa berita sama-sama membahas pemberdayaan masyarakat dan pesantren,
+      tetapi membahas program, peristiwa, atau isu utama yang berbeda.
+    pattern: Gunakan Newstrend yang berbeda untuk setiap topik utama.

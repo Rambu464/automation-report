@@ -10,8 +10,8 @@
 | :--- | :--- | :--- | :---: |
 | **Automated Unit & Integration Suite (`pytest`)** | 6 passed, **10 failed** (ketergantungan folder live `clients/`) | **21 / 21 passed** (`18.54s`) dengan *isolated fixtures* di `tests/fixtures/clients/` | ✅ Verified |
 | **Pre-Cleaning QC — Dataset Riil PlayStation (284 baris)** | 176 Keep / 108 Takeout, 63 flag `00:00`, 0 `Aggregator` tersisa, 1 `Cluster_ID` kosong | **0.75 detik**, 176 Keep / 108 Takeout, **0 false `00:00` flag**, **19/19 `Aggregator` terjaga**, **0 `Cluster_ID` kosong**, `AI_REPS` turun `168 → 167` | ✅ Verified |
-| **Phase 4 Defect Regression Suite (`tests/test_phase4_qa.py`)** | Belum ada | **5 / 5 passed** (QA-D01 s.d. QA-D05 + `DELETE /api/clients/{id}`) | ✅ Verified |
-| **Full 3-Pass AI + Triple Deliverables QA (Live/Real Dataset)** | Belum dijalankan (menunggu konfirmasi model AI) | Menunggu eksekusi Putaran 2 dengan Cloud AI / dataset riil | ⏳ Next |
+| **Phase 4 Defect Regression Suite (`tests/test_phase4_qa.py`)** | Belum ada | **6 / 6 passed** (QA-D01 s.d. QA-D05, QA-D07 + `DELETE /api/clients/{id}`) | ✅ Verified |
+| **Full 3-Pass AI + Triple Deliverables QA (PlayStation Live Run)** | Belum dijalankan | **TC-AI-01 s.d. TC-AI-06 LULUS** — 158 Keep / 126 Takeout, 0 sel blank, 0 `#REF!`, 0% selisih Pivot, `TIER PLAYSTATION` hilang | ✅ Verified |
 
 ---
 
@@ -37,3 +37,24 @@
   2. Isi `sentiment_brief` PlayStation agar AI Pass 1 tahu apakah berita multi-platform (misal *GTA 6* yang hanya menyebut PS5 sekilas) tetap di-`Keep` atau di-`Takeout`.
   3. Putuskan apakah 56 berita **Internasional** (berbahasa Inggris) tetap dimasukkan ke laporan PlayStation atau difokuskan ke media Indonesia saja.
   4. Opsional: import Custom Media Tier PlayStation jika ingin memberi tier khusus pada 10 baris `Keep` yang `Media Tier`-nya kosong dari Newstensity (`msn.com`, `viv.co.id`, `shopping.tribunnews.com`, `pagaralampos.bacakoran.co`).
+
+---
+
+## 4. Hasil Pengujian Putaran 2 — 3-Pass AI Engine & Triple Deliverables (PlayStation Live Run)
+
+- **Job ID:** `b1c21887982b` (`Playstation 10-17 November`, 284 raw → **158 Keep** / **126 Takeout**, `status: completed`)
+- **AI Cache & Memory:** `167` entri tersimpan di `ai_batch_cache`; `12` isu negatif tersimpan di `negative_issue_memory`.
+
+| Test Case | Hasil Audit Aktual | Status |
+| :--- | :--- | :---: |
+| **TC-AI-01 (Pipeline & Cache)** | 3-Pass AI selesai penuh (`news.json`, `narrative.json`, `report_payload.json`, `.xlsx`, `.pptx`, `.txt` seluruhnya terbentuk), 167 *cluster reps* ter-cache di SQLite. | ✅ PASS |
+| **TC-AI-02 (Akurasi Takeout AI)** | AI berhasil men-`Takeout` **18 artikel off-topic tambahan** termasuk 2 `shopping.tribunnews.com` (HP vivo & Rupiah/IHSG), 2 *Kode Redeem Genshin Impact*, *Media gathering Biznet*, berita kriminal, TV LG OLED, dll., lengkap dengan `Alasan_Spam`. | ✅ PASS |
+| **TC-AI-03 (`Newstrends` & Sentimen)** | `0` kosong, **`0` melebihi 12 kata** (maks `12` kata), `88` Newstrend unik. Isu negatif 100% seragam berawalan `"Kasus ..."` (misal `Kasus pembatalan game Fairgames oleh PlayStation` = 8 berita negatif; `Kasus PlayStation Plus tutup aplikasi PC 10 Desember` = 5 berita negatif). | ✅ PASS |
+| **TC-AI-04 (Spokesperson 3-Tier)** | **`0` sel blank** pada `Spokesperson` & `Jabatan` di 158 baris `Keep` (19 terisi nama, 139 terisi `"0"`). | ✅ PASS |
+| **TC-AI-05 (Cluster Fan-Out)** | **`0 / 7` klaster tidak konsisten** — seluruh klaster multi-media (termasuk 3-baris `CL-0162`) memiliki `Sentiment` dan `Newstrends` 100% seragam. | ✅ PASS |
+| **TC-AI-06 (Triple Deliverables)** | Excel `['News', 'Statements', 'Pivot']`: **`0` formula error (`#REF!`/`#VALUE!`/`#NAME?`)**, kolom `TIER PLAYSTATION` tidak muncul (`Media Tier` aktif). PPTX: **7 slide**. Wording: **2.391 karakter**. Sinkronisasi angka `158 Keep` (`Pos: 102`, `Neu: 28`, `Neg: 28`) **0% selisih** lintas `news.json`, `report_payload.json`, Excel, dan Wording. | ✅ PASS |
+
+### Catatan Tuning Opsional (Non-Blocker)
+1. **Custom Column `Kluster`:** Karena deskripsi `Kluster` di `config.yaml` masih terbuka tanpa daftar kategori baku, AI menghasilkan variasi label mirip (`PlayStation Hardware` vs `Hardware`, `PlayStation Games` vs `Game`). Disarankan mencantumkan 5–7 daftar kategori eksplisit di deskripsi kolom `Kluster` agar Pivot lebih seragam.
+2. **Editorial Check:** 5 berita *"Golkar gelar turnamen esports Piala MBG 2026"* masuk `Keep` (karena menyebut PlayStation/eFootball) — analis dapat menentukan apakah tetap `Keep` atau di-`Takeout` lewat Tabel QC / `sentiment_brief`.
+
