@@ -1,6 +1,11 @@
-# Newstent — Analyst Workflow Automation Tool
+# Newstent v2 — Media Monitoring & Reporting Automation (Hermes Agent + MCP + Python Core)
 
-Alat bantu otomasi alur kerja analis (*Analyst Workflow Automation Tool*) untuk pengolahan data *media monitoring* **Newstensity (Binokular)**—mulai dari pembersihan *raw data* (`.xls with Statements`), penandaan *Takeout* & *Alasan Spam*, *lookup Custom Media Tier* klien, koreksi sentimen & standardisasi `Newstrends` berbasis Cloud AI, ekstraksi 3-tingkat *Spokesperson*, pembuatan *Pivot Table* & kurasi berita kompetitor, hingga menghasilkan **3 output utama klien: File Excel *Raw Data Cleaned* (`.xlsx`), Report Visual (`.pptx` / `.pdf`), dan Teks *Wording*** melalui **Local Web UI (Next.js + FastAPI)**.
+Sistem otomasi *end-to-end* untuk pengolahan data *media monitoring* **Newstensity (Binokular)** berbasis arsitektur **3 Lapis (*Tool-Backed Agent*)**:
+1. **Hermes Agent** — Antarmuka interaksi multi-channel (Dashboard/CLI/Telegram/WA/Slack), *orchestration*, & *Skills*.
+2. **Newstent MCP Server (`mcp_server/`) & Skills (`skills/`)** — Jembatan *Tools* tervalidasi `Pydantic` + SOP *Excel-in-the-Loop QC* & *Rulebook* presentasi Binokular.
+3. **Deterministic Python Core (`src/` + PostgreSQL 16)** — Pembersihan data, *cutoff* & jam `00:00`, 3-lapis deduplikasi, *Custom Media Tier*, 3-Pass Cloud AI (`DeepSeek-Flash` / *fallback*), 3-tingkat *Spokesperson*, *Auto-Pivot* & *Chart* dinamis (`pivot_config`), hingga 3 output akhir (**Excel Unified `News`, PPTX Template / Consulting Deck, & Teks Wording**).
+
+> **Catatan Arsip v1:** Implementasi v1 berbasis Local Web UI (Next.js + FastAPI) telah diarsipkan secara utuh pada branch Git **`archive/v1-webui`**.
 
 ---
 
@@ -9,35 +14,33 @@ Alat bantu otomasi alur kerja analis (*Analyst Workflow Automation Tool*) untuk 
 ```text
 Newstensity/
 ├── docs/
-│   ├── phase-1-requirements/
-│   │   ├── BRD.md                     # Business Requirements Document (Non-Teknis / Operasional)
-│   │   └── SRS.md                     # Software Requirements Specification (Teknis Developer & AI)
-│   ├── phase-2-design/
-│   │   └── SAD.md                     # Software Architecture Document (Desain Sistem, DB, & Web UI)
-│   ├── phase-3-development/
-│   │   └── DEV_TRACKER.md             # Pelacakan Sprint, Checklist Task, & Log Implementasi Phase 3
-│   └── phase-4-testing/
-│       └── QA_REPORT.md               # Laporan QA & Verifikasi Regresi Phase 4
-├── clients/                           # Folder per klien: config.yaml + template PPT/Excel
-├── data/                              # Runtime data: raw input, SQLite state DB, & output (ignored Git)
-├── src/                               # Layer 1: Core Engine Python modular (Phase 3)
-├── backend/                           # Layer 2: FastAPI local server & SSE progress (Phase 3)
-├── frontend/                          # Layer 3: Next.js local Web UI & QC Table (Phase 3)
-├── tests/                             # Unit test & dataset QA (Phase 4)
-├── .env                               # Credentials & API keys lokal (tidak masuk Git)
-├── .env.example                       # Contoh variabel environment
-├── .gitignore                         # Aturan pengecualian Git standar
-└── README.md                          # Ringkasan & panduan navigasi proyek
+│   ├── 01_BUSINESS_REQUIREMENTS.md      # BRD + Kebutuhan Fungsional/Non-Fungsional & KPI
+│   └── 02_SYSTEM_ARCHITECTURE_DESIGN.md # Desain Arsitektur v2, MCP Tools, Skills, DB, & Config
+├── mcp_server/                          # Newstent MCP Server (FastMCP) — Tahap Build v2
+├── skills/                              # SKILL.md & slide-rules.md untuk Hermes Agent — Tahap Build v2
+├── src/                                 # Core Engine Python Deterministik (Teruji pytest)
+│   ├── cleaning/                        # Ingestion, Cutoff 00:00, 3-Layer Dedup, Media Lookup, URL Matcher
+│   ├── ai_engine/                       # 3-Pass Async LLM, Pydantic Schemas, Spokesperson 3-Tier
+│   ├── pivot/                           # Dynamic pivot_config Engine, Competitor, report_payload.json
+│   ├── generators/                      # Excel Unified News, PPTX Generator/Checker, Wording
+│   └── db/                              # SQLAlchemy 2.0 + PostgreSQL 16 Repositories (6 tabel)
+├── clients/                             # Folder per klien: config.yaml & template PPTX
+├── data/                                # Runtime data: raw/, jobs/, output/
+├── tests/                               # Unit & Integration Tests (pytest)
+├── docker-compose.yml                   # Stack lokal: PostgreSQL 16 (pgvector) & Hermes Agent
+├── .env & .env.example                  # API Keys & DATABASE_URL
+├── .gitignore
+├── pyproject.toml & requirements.txt
+└── README.md
 ```
 
 ---
 
-## Roadmap SDLC
+## Roadmap Migrasi & Pengembangan v2
 
-| Fase | Status | Fokus Utama | Dokumen / Lokasi |
+| Tahap | Status | Fokus Utama | Lokasi / Dokumen |
 | :--- | :--- | :--- | :--- |
-| **Phase 1: Planning & Requirements** | ✅ Selesai | Analisis kebutuhan bisnis (*BRD*) & spesifikasi teknis sistem (*SRS*: FR/NFR, Cloud AI, & estimasi biaya). | [`docs/phase-1-requirements/`](./docs/phase-1-requirements/) |
-| **Phase 2: System & Architecture Design** | ✅ Selesai | Desain arsitektur (*SAD*), skema SQLite (4 tabel), 3-Pass AI Engine, `config.yaml` (*Custom Columns* & `pivot_config`), & **Next.js + FastAPI**. | [`docs/phase-2-design/SAD.md`](./docs/phase-2-design/SAD.md) |
-| **Phase 3: Core Development** | ✅ Selesai | Implementasi 6 Sprint: `Pre-Cleaning`, `AI Engine`, `Auto-Pivot & Triple Deliverables`, `Local Web UI`, `Interactive Pipeline Studio`, & `Custom Columns / Unified News / pivot_config`. | [`DEV_TRACKER.md`](./docs/phase-3-development/DEV_TRACKER.md) |
-| **Phase 4: Testing & Quality Control** | 🔄 Berjalan | Uji akurasi *Takeout/Spokesperson/Newstrend*, validasi 0 selisih Pivot & 0 *mismatch* Media-URL (23/23 `pytest` passed). | [`QA_REPORT.md`](./docs/phase-4-testing/QA_REPORT.md) & `tests/` |
-| **Phase 5: Local Deployment & Handover** | ⏳ Mendatang | Paket *one-click launcher* lokal (FastAPI + Next.js) siap pakai sebelum pukul 09.00 WIB. | — |
+| **Phase 1–2 (v2 Docs)** | ✅ Selesai | Penyelarasan *Business Requirements* & *System Architecture Design* (Hermes + MCP + Skills + *Excel-in-the-Loop QC*). | [01_BUSINESS_REQUIREMENTS.md](./docs/01_BUSINESS_REQUIREMENTS.md), [02_SYSTEM_ARCHITECTURE_DESIGN.md](./docs/02_SYSTEM_ARCHITECTURE_DESIGN.md) |
+| **Core Engine (`src/`)** | ✅ Teruji | Modul Cleaning, SQLite 6 tabel (`human_qc` cache), 3-Pass AI, Dynamic Pivot, & 3 Output Generators. | `src/`, `tests/` |
+| **Build v2: DB, MCP & Skills** | ⏳ Berikutnya | Migrasi `src/db/` ke PostgreSQL 16 (`SQLAlchemy` + `docker-compose.yml`), implementasi `mcp_server/server.py`, `apply_qc_from_excel`, `check_pptx_deck`, `skills/newstent-analyst/SKILL.md`, & `slide-rules.md`. | `src/db/`, `mcp_server/`, `skills/` |
+| **Integrasi Hermes & QA** | ⏳ Mendatang | Setup Hermes Agent (WSL2/Docker), sambungkan MCP Server, dan uji *end-to-end* 1 kasus nyata. | — |
